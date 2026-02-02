@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useScenarioStore } from '../../store';
 import { OPFOR_TEMPLATES, getOPFORTemplate, OPFORTemplate } from '../../../data/opforTemplates';
-import { EnemyUnit, EnemyBehavior, EnemyPosture, Echelon, EnvironmentConfig, EW_PRESETS, EWEnvironment } from '../../../shared/types';
+import { EnemyUnit, EnemyBehavior, EnemyPosture, Echelon, EnvironmentConfig, EW_PRESETS, EWEnvironment, DEFAULT_EW_CONFIG } from '../../../shared/types';
 import { Users, Plus, Trash2, ChevronDown, ChevronRight, Target, Shield, AlertTriangle, Info } from 'lucide-react';
 import { HostileUnitSymbol } from '../symbols/MilSymbol';
 
@@ -175,6 +175,9 @@ export function EnemyPanel() {
 
   const { enemySituation, environmentConfig, battlefield } = scenario;
   const nodes = battlefield.nodes;
+
+  // Ensure electronicWarfare config exists (for scenarios created before EW feature)
+  const ewConfig = environmentConfig.electronicWarfare || DEFAULT_EW_CONFIG;
 
   const handleAddEnemy = () => {
     if (!selectedTemplateId || !selectedNodeId) return;
@@ -938,7 +941,7 @@ export function EnemyPanel() {
                       }
                     })}
                     className={`px-3 py-1.5 text-xs rounded transition-colors ${
-                      environmentConfig.electronicWarfare.level === option.value
+                      ewConfig.level === option.value
                         ? 'bg-blue-600 text-white'
                         : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
                     }`}
@@ -949,7 +952,7 @@ export function EnemyPanel() {
                 ))}
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                {EW_LEVEL_OPTIONS.find(o => o.value === environmentConfig.electronicWarfare.level)?.description}
+                {EW_LEVEL_OPTIONS.find(o => o.value === ewConfig.level)?.description}
               </p>
             </div>
 
@@ -960,18 +963,18 @@ export function EnemyPanel() {
               {/* Comms Jamming */}
               <div>
                 <label className="block text-xs text-slate-400 mb-1">
-                  Comms Jamming: {(environmentConfig.electronicWarfare.effects.commsJamming * 100).toFixed(0)}%
+                  Comms Jamming: {(ewConfig.effects.commsJamming * 100).toFixed(0)}%
                 </label>
                 <input
                   type="range"
                   min="0"
                   max="100"
-                  value={environmentConfig.electronicWarfare.effects.commsJamming * 100}
+                  value={ewConfig.effects.commsJamming * 100}
                   onChange={(e) => updateEnvironment({
                     electronicWarfare: {
-                      ...environmentConfig.electronicWarfare,
+                      ...ewConfig,
                       effects: {
-                        ...environmentConfig.electronicWarfare.effects,
+                        ...ewConfig.effects,
                         commsJamming: parseInt(e.target.value) / 100,
                       }
                     }
@@ -984,18 +987,18 @@ export function EnemyPanel() {
               {/* GPS Jamming */}
               <div>
                 <label className="block text-xs text-slate-400 mb-1">
-                  GPS Jamming: {(environmentConfig.electronicWarfare.effects.gpsJamming * 100).toFixed(0)}%
+                  GPS Jamming: {(ewConfig.effects.gpsJamming * 100).toFixed(0)}%
                 </label>
                 <input
                   type="range"
                   min="0"
                   max="100"
-                  value={environmentConfig.electronicWarfare.effects.gpsJamming * 100}
+                  value={ewConfig.effects.gpsJamming * 100}
                   onChange={(e) => updateEnvironment({
                     electronicWarfare: {
-                      ...environmentConfig.electronicWarfare,
+                      ...ewConfig,
                       effects: {
-                        ...environmentConfig.electronicWarfare.effects,
+                        ...ewConfig.effects,
                         gpsJamming: parseInt(e.target.value) / 100,
                       }
                     }
@@ -1008,18 +1011,18 @@ export function EnemyPanel() {
               {/* Radar/ISR Degradation */}
               <div>
                 <label className="block text-xs text-slate-400 mb-1">
-                  Radar/ISR Degradation: {(environmentConfig.electronicWarfare.effects.radarDegradation * 100).toFixed(0)}%
+                  Radar/ISR Degradation: {(ewConfig.effects.radarDegradation * 100).toFixed(0)}%
                 </label>
                 <input
                   type="range"
                   min="0"
                   max="100"
-                  value={environmentConfig.electronicWarfare.effects.radarDegradation * 100}
+                  value={ewConfig.effects.radarDegradation * 100}
                   onChange={(e) => updateEnvironment({
                     electronicWarfare: {
-                      ...environmentConfig.electronicWarfare,
+                      ...ewConfig,
                       effects: {
-                        ...environmentConfig.electronicWarfare.effects,
+                        ...ewConfig.effects,
                         radarDegradation: parseInt(e.target.value) / 100,
                       }
                     }
@@ -1032,18 +1035,18 @@ export function EnemyPanel() {
               {/* Drone Vulnerability */}
               <div>
                 <label className="block text-xs text-slate-400 mb-1">
-                  Drone Vulnerability: {(environmentConfig.electronicWarfare.effects.droneVulnerability * 100).toFixed(0)}%
+                  Drone Vulnerability: {(ewConfig.effects.droneVulnerability * 100).toFixed(0)}%
                 </label>
                 <input
                   type="range"
                   min="0"
                   max="100"
-                  value={environmentConfig.electronicWarfare.effects.droneVulnerability * 100}
+                  value={ewConfig.effects.droneVulnerability * 100}
                   onChange={(e) => updateEnvironment({
                     electronicWarfare: {
-                      ...environmentConfig.electronicWarfare,
+                      ...ewConfig,
                       effects: {
-                        ...environmentConfig.electronicWarfare.effects,
+                        ...ewConfig.effects,
                         droneVulnerability: parseInt(e.target.value) / 100,
                       }
                     }
@@ -1056,18 +1059,18 @@ export function EnemyPanel() {
               {/* Fire Control Degradation */}
               <div>
                 <label className="block text-xs text-slate-400 mb-1">
-                  Fire Control Degradation: {(environmentConfig.electronicWarfare.effects.fireControlDegradation * 100).toFixed(0)}%
+                  Fire Control Degradation: {(ewConfig.effects.fireControlDegradation * 100).toFixed(0)}%
                 </label>
                 <input
                   type="range"
                   min="0"
                   max="100"
-                  value={environmentConfig.electronicWarfare.effects.fireControlDegradation * 100}
+                  value={ewConfig.effects.fireControlDegradation * 100}
                   onChange={(e) => updateEnvironment({
                     electronicWarfare: {
-                      ...environmentConfig.electronicWarfare,
+                      ...ewConfig,
                       effects: {
-                        ...environmentConfig.electronicWarfare.effects,
+                        ...ewConfig.effects,
                         fireControlDegradation: parseInt(e.target.value) / 100,
                       }
                     }
