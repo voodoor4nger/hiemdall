@@ -362,7 +362,60 @@ export interface EnvironmentConfig {
   weather: WeatherConfig;
   assetAvailability: AssetAvailability;
   frictionEvents: FrictionEventConfig;
+  electronicWarfare: EWConfig;
 }
+
+// ============================================================
+// ELECTRONIC WARFARE
+// ============================================================
+
+export type EWEnvironment = 'permissive' | 'contested' | 'denied';
+
+export interface EWConfig {
+  level: EWEnvironment;
+
+  // Specific effects (probability of degradation per time step)
+  effects: EWEffects;
+}
+
+export interface EWEffects {
+  commsJamming: number;          // 0-1, chance comms fail per time step
+  gpsJamming: number;            // 0-1, chance of nav error per time step
+  radarDegradation: number;      // 0-1, reduction in ISR effectiveness
+  droneVulnerability: number;    // 0-1, chance friendly drone lost
+  fireControlDegradation: number; // 0-1, reduction in fire support accuracy
+}
+
+// EW Presets for each environment level
+export const EW_PRESETS: Record<EWEnvironment, EWEffects> = {
+  permissive: {
+    commsJamming: 0.02,
+    gpsJamming: 0.01,
+    radarDegradation: 0.05,
+    droneVulnerability: 0.05,
+    fireControlDegradation: 0.05,
+  },
+  contested: {
+    commsJamming: 0.15,
+    gpsJamming: 0.10,
+    radarDegradation: 0.25,
+    droneVulnerability: 0.30,
+    fireControlDegradation: 0.20,
+  },
+  denied: {
+    commsJamming: 0.40,
+    gpsJamming: 0.35,
+    radarDegradation: 0.60,
+    droneVulnerability: 0.70,
+    fireControlDegradation: 0.50,
+  },
+};
+
+// Default EW config (permissive environment)
+export const DEFAULT_EW_CONFIG: EWConfig = {
+  level: 'permissive',
+  effects: EW_PRESETS.permissive,
+};
 
 export interface WeatherConfig {
   // Each has probability per time period
@@ -467,6 +520,19 @@ export interface SimulationRun {
 
   // Success analysis (captured when mission succeeds)
   successAnalysis?: SuccessAnalysis;
+
+  // EW effects tracking
+  ewTracking?: EWTrackingData;
+}
+
+// EW effects tracking for analysis
+export interface EWTrackingData {
+  commsJammingEvents: number;      // Number of times comms were jammed
+  gpsJammingEvents: number;        // Number of GPS jamming incidents
+  dronesLost: number;              // Drones lost to EW
+  fireControlDegradations: number; // Times fire control was degraded
+  totalMovementDelay: number;      // Hours lost to GPS jamming navigation errors
+  coordinationPenalties: number;   // Times coordination was penalized in combat
 }
 
 export type FailureCauseType =
@@ -477,7 +543,9 @@ export type FailureCauseType =
   | 'unit_destroyed'
   | 'route_blocked'
   | 'force_destroyed'
-  | 'culmination';
+  | 'culmination'
+  | 'coordination_failure'  // Units couldn't coordinate due to EW jamming
+  | 'navigation_failure';   // Unit lost/delayed due to GPS denial
 
 export interface SimulationEvent {
   time: number; // Hours from H-hour
@@ -505,7 +573,12 @@ export type SimulationEventType =
   | 'mission_failure'
   | 'resupply'
   | 'emergency_resupply'
-  | 'awaiting_resupply';
+  | 'awaiting_resupply'
+  // EW events
+  | 'ew_comms_jamming'    // Communications disrupted
+  | 'ew_gps_jamming'      // Navigation degraded
+  | 'ew_drone_lost'       // ISR drone lost to EW
+  | 'ew_fire_control_degraded'; // Fire support accuracy reduced
 
 export interface SimulationOutcome {
   success: boolean;

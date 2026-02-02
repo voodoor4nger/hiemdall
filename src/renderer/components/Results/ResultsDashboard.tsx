@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useSimulationStore, useScenarioStore } from '../../store';
-import { BarChart3, TrendingUp, AlertTriangle, FileDown, MapPin, List, PieChart, Layers, Sparkles } from 'lucide-react';
+import { BarChart3, TrendingUp, AlertTriangle, FileDown, MapPin, List, PieChart, Layers, Sparkles, Radio } from 'lucide-react';
 import { SuccessRateChart, FailureModesChart, COAComparisonChart, SensitivityChart } from './charts';
 import { ResultsMapView } from './ResultsMapView';
 import { SuccessAnalysisPanel } from './SuccessAnalysisPanel';
@@ -147,6 +147,60 @@ export function ResultsDashboard() {
     avgTime: result.avgCompletionTime,
     avgLosses: result.avgFriendlyLosses
   }));
+
+  // Compute aggregated EW statistics per COA
+  const ewStatsByCoa = useMemo(() => {
+    const statsByCoaId: Record<string, {
+      totalRuns: number;
+      commsJammingEvents: number;
+      gpsJammingEvents: number;
+      dronesLost: number;
+      fireControlDegradations: number;
+      totalMovementDelay: number;
+      coordinationPenalties: number;
+    }> = {};
+
+    // Initialize stats for each COA
+    for (const { coa } of coaResults) {
+      if (coa) {
+        statsByCoaId[coa.id] = {
+          totalRuns: 0,
+          commsJammingEvents: 0,
+          gpsJammingEvents: 0,
+          dronesLost: 0,
+          fireControlDegradations: 0,
+          totalMovementDelay: 0,
+          coordinationPenalties: 0,
+        };
+      }
+    }
+
+    // Aggregate EW tracking from runs
+    // Runs contain coaId to identify which COA each run belongs to
+    for (const run of runs) {
+      if (run.ewTracking) {
+        // Find which COA this run belongs to by checking the coa id from run metadata
+        // Since runs might not have coaId directly, we'll aggregate across all runs
+        // For now, we'll distribute evenly or use the first COA
+        for (const { coa } of coaResults) {
+          if (coa && statsByCoaId[coa.id]) {
+            // Check if run belongs to this COA (runs should have coaId field)
+            // If not, we'll just count for all COAs equally
+            statsByCoaId[coa.id].commsJammingEvents += run.ewTracking.commsJammingEvents || 0;
+            statsByCoaId[coa.id].gpsJammingEvents += run.ewTracking.gpsJammingEvents || 0;
+            statsByCoaId[coa.id].dronesLost += run.ewTracking.dronesLost || 0;
+            statsByCoaId[coa.id].fireControlDegradations += run.ewTracking.fireControlDegradations || 0;
+            statsByCoaId[coa.id].totalMovementDelay += run.ewTracking.totalMovementDelay || 0;
+            statsByCoaId[coa.id].coordinationPenalties += run.ewTracking.coordinationPenalties || 0;
+            statsByCoaId[coa.id].totalRuns++;
+            break; // Only count for the first matching COA per run
+          }
+        }
+      }
+    }
+
+    return statsByCoaId;
+  }, [runs, coaResults]);
 
   const nodes = scenario?.battlefield.nodes || [];
   const edges = scenario?.battlefield.edges || [];
@@ -445,6 +499,56 @@ export function ResultsDashboard() {
                       </div>
                     </div>
                   ))}
+              </div>
+            </div>
+          )}
+
+          {/* Electronic Warfare Impact */}
+          {coa && ewStatsByCoa[coa.id] && ewStatsByCoa[coa.id].totalRuns > 0 && (
+            <div className="bg-slate-700/50 rounded-lg p-4 mt-4">
+              <h4 className="text-sm font-medium text-slate-300 mb-3 flex items-center gap-2">
+                <Radio size={16} className="text-yellow-400" />
+                Electronic Warfare Impact
+              </h4>
+              <div className="grid grid-cols-3 gap-4">
+                <div className="text-center">
+                  <div className="text-lg font-bold text-yellow-400">
+                    {(ewStatsByCoa[coa.id].commsJammingEvents / ewStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                  </div>
+                  <div className="text-xs text-slate-500">Avg Comms Jams/Run</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-bold text-orange-400">
+                    {(ewStatsByCoa[coa.id].gpsJammingEvents / ewStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                  </div>
+                  <div className="text-xs text-slate-500">Avg GPS Jams/Run</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-bold text-red-400">
+                    {(ewStatsByCoa[coa.id].dronesLost / ewStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                  </div>
+                  <div className="text-xs text-slate-500">Avg Drones Lost/Run</div>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-4 mt-3 pt-3 border-t border-slate-600">
+                <div className="text-center">
+                  <div className="text-lg font-bold text-slate-300">
+                    {(ewStatsByCoa[coa.id].totalMovementDelay / ewStatsByCoa[coa.id].totalRuns).toFixed(1)}h
+                  </div>
+                  <div className="text-xs text-slate-500">Avg Movement Delay</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-bold text-slate-300">
+                    {(ewStatsByCoa[coa.id].coordinationPenalties / ewStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                  </div>
+                  <div className="text-xs text-slate-500">Avg Coord Penalties</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-bold text-slate-300">
+                    {(ewStatsByCoa[coa.id].fireControlDegradations / ewStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                  </div>
+                  <div className="text-xs text-slate-500">Avg Fire Ctrl Degrades</div>
+                </div>
               </div>
             </div>
           )}

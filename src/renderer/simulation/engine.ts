@@ -21,6 +21,9 @@ import {
   SuccessAnalysis,
   SuccessAggregation,
   SuccessCorrelation,
+  EWConfig,
+  EWTrackingData,
+  DEFAULT_EW_CONFIG,
 } from '../../shared/types';
 import { getUnitTemplate } from '../../data/unitTemplates';
 import { getOPFORTemplate, calculateOPFORCombatPower } from '../../data/opforTemplates';
@@ -129,6 +132,13 @@ interface SimulationState {
   }>;
   enemiesAvoided: number;  // Enemies that weren't present due to probability
   enemiesEngaged: number;  // Enemies that were present and engaged
+
+  // EW effects tracking
+  ewTracking: EWTrackingData;
+
+  // Units affected by EW this time step (to prevent double-processing)
+  unitsAffectedByCommsJamming: Set<string>;
+  unitsAffectedByGpsJamming: Set<string>;
 }
 
 interface UnitState {
@@ -281,6 +291,7 @@ export class SimulationEngine {
       unitPaths: this.state.unitPaths,
       unitTimeTracking,
       successAnalysis,
+      ewTracking: this.state.ewTracking,
     };
   }
 
@@ -304,6 +315,17 @@ export class SimulationEngine {
       combatEngagements: [],
       enemiesAvoided: 0,
       enemiesEngaged: 0,
+      // EW tracking
+      ewTracking: {
+        commsJammingEvents: 0,
+        gpsJammingEvents: 0,
+        dronesLost: 0,
+        fireControlDegradations: 0,
+        totalMovementDelay: 0,
+        coordinationPenalties: 0,
+      },
+      unitsAffectedByCommsJamming: new Set(),
+      unitsAffectedByGpsJamming: new Set(),
     };
 
     // Initialize node control
@@ -443,6 +465,9 @@ export class SimulationEngine {
     // Friction events
     this.processFrictionEvents();
 
+    // Electronic Warfare effects
+    this.processEWEffects();
+
     // Process emergency resupply arrivals
     this.processEmergencyResupply();
 
@@ -455,10 +480,10 @@ export class SimulationEngine {
     // Process enemy reactions
     this.processEnemyUnits();
 
-    // Resolve engagements
+    // Resolve engagements (EW effects applied via getEWConfig())
     this.resolveEngagements();
 
-    // Check phase transitions
+    // Check phase transitions (EW can delay transitions)
     this.checkPhaseTransition();
   }
 
@@ -615,6 +640,144 @@ export class SimulationEngine {
         this.logEvent('friction_event', `${unit.name}: Command confusion (action delayed)`, [unit.id]);
         break;
     }
+  }
+
+  // ============================================================
+  // ELECTRONIC WARFARE EFFECTS
+  // ============================================================
+
+  /**
+   * Get the EW configuration for the current scenario
+   */
+  private getEWConfig(): EWConfig {
+    return this.scenario.environmentConfig.electronicWarfare || DEFAULT_EW_CONFIG;
+  }
+
+  /**
+   * Process Electronic Warfare effects each time step
+   * EW degrades communications, navigation, ISR, and fire support
+   */
+  private processEWEffects(): void {
+    const ewConfig = this.getEWConfig();
+    const effects = ewConfig.effects;
+
+    // Clear per-time-step tracking
+    this.state.unitsAffectedByCommsJamming.clear();
+    this.state.unitsAffectedByGpsJamming.clear();
+
+    // Process each active friendly unit
+    for (const [unitId, unit] of this.state.friendlyUnits) {
+      if (unit.status === 'destroyed' || unit.status === 'combat_ineffective') continue;
+
+      // Communications jamming effect
+      // Affects units that are moving or engaged - disrupts coordination
+      if ((unit.status === 'moving' || unit.status === 'engaged') &&
+          this.rng.nextBool(effects.commsJamming)) {
+        this.state.unitsAffectedByCommsJamming.add(unitId);
+        this.state.ewTracking.commsJammingEvents++;
+
+        // Log the event (don't spam - only log significant events)
+        if (unit.status === 'engaged') {
+          this.logEvent(
+            'ew_comms_jamming',
+            `${unit.name}: Communications jammed - coordination degraded`,
+            [unitId],
+            unit.currentNodeId
+          );
+        }
+      }
+
+      // GPS jamming effect
+      // Affects moving units - causes navigation delays
+      if (unit.status === 'moving' && this.rng.nextBool(effects.gpsJamming)) {
+        this.state.unitsAffectedByGpsJamming.add(unitId);
+        this.state.ewTracking.gpsJammingEvents++;
+
+        // Navigation error - reduce movement progress
+        const delayFactor = 0.1 + this.rng.next() * 0.2; // 10-30% movement penalty
+        unit.movementProgress = Math.max(0, unit.movementProgress - delayFactor);
+
+        // Track total movement delay (in hours equivalent)
+        const delayHours = delayFactor * this.config.timeStepHours;
+        this.state.ewTracking.totalMovementDelay += delayHours;
+
+        this.logEvent(
+          'ew_gps_jamming',
+          `${unit.name}: GPS degraded - navigation error (movement delayed)`,
+          [unitId],
+          unit.currentNodeId
+        );
+
+        // Severe GPS jamming can cause critical navigation failure
+        // 5% chance of critical failure in denied environment
+        if (ewConfig.level === 'denied' && this.rng.nextBool(0.05)) {
+          unit.movementProgress = 0; // Reset to node start
+          this.logEvent(
+            'ew_gps_jamming',
+            `${unit.name}: Critical GPS failure - unit forced to halt and reorient`,
+            [unitId],
+            unit.currentNodeId
+          );
+        }
+      }
+    }
+
+    // Drone/ISR vulnerability - check once per time step
+    // This affects overall ISR availability
+    if (this.rng.nextBool(effects.droneVulnerability * this.config.timeStepHours)) {
+      this.state.ewTracking.dronesLost++;
+      this.logEvent(
+        'ew_drone_lost',
+        `ISR drone lost to enemy EW - reconnaissance degraded`,
+        undefined,
+        undefined
+      );
+    }
+  }
+
+  /**
+   * Get EW-adjusted combat power for engagement resolution
+   * Comms jamming reduces coordination bonus when multiple units fight together
+   */
+  private getEWCombatModifier(unitIds: string[]): number {
+    const ewConfig = this.getEWConfig();
+
+    // Check if any units are affected by comms jamming
+    const jammedUnits = unitIds.filter(id => this.state.unitsAffectedByCommsJamming.has(id));
+
+    if (jammedUnits.length === 0) return 1.0;
+
+    // Base penalty for any jamming
+    let modifier = 1.0 - (ewConfig.effects.commsJamming * 0.5);
+
+    // Additional penalty if multiple units trying to coordinate
+    if (unitIds.length > 1 && jammedUnits.length > 0) {
+      modifier *= 0.85; // 15% coordination penalty
+      this.state.ewTracking.coordinationPenalties++;
+    }
+
+    return Math.max(0.5, modifier); // Floor at 50% effectiveness
+  }
+
+  /**
+   * Get fire support effectiveness modifier based on EW effects
+   */
+  private getFireSupportModifier(): number {
+    const ewConfig = this.getEWConfig();
+
+    // Fire control degradation reduces artillery/CAS effectiveness
+    const degradation = ewConfig.effects.fireControlDegradation;
+
+    // GPS jamming also affects precision munitions
+    const gpsDegradation = ewConfig.effects.gpsJamming * 0.5;
+
+    const modifier = 1.0 - Math.min(0.7, degradation + gpsDegradation);
+
+    if (modifier < 0.8) {
+      this.state.ewTracking.fireControlDegradations++;
+    }
+
+    return modifier;
   }
 
   private processFriendlyUnits(): void {
@@ -981,6 +1144,16 @@ export class SimulationEngine {
       }
     }
 
+    // Apply EW effects to friendly combat power
+    // Comms jamming reduces coordination when multiple units fight together
+    const friendlyUnitIds = stillEngagedFriendlies.map(u => u.id);
+    const ewCombatModifier = this.getEWCombatModifier(friendlyUnitIds);
+    friendlyCombatPower *= ewCombatModifier;
+
+    // Fire support modifier affects overall combat power (CAS, artillery support)
+    const fireSupportModifier = this.getFireSupportModifier();
+    friendlyCombatPower *= fireSupportModifier;
+
     // Calculate enemy combat power using TC 7-100.4 templates
     let enemyCombatPower = 0;
     const terrainDefenseModifier = node?.properties.defensiveModifier || 1.0;
@@ -1170,6 +1343,21 @@ export class SimulationEngine {
     }
 
     if (shouldTransition) {
+      // EW effect: comms jamming can delay phase transitions
+      // Check if any units have comms jamming affecting coordination
+      const ewConfig = this.getEWConfig();
+      if (this.state.unitsAffectedByCommsJamming.size > 0 &&
+          this.rng.nextBool(ewConfig.effects.commsJamming * 0.5)) {
+        // Transition delayed due to comms issues
+        this.logEvent(
+          'ew_comms_jamming',
+          `Phase transition delayed - communications disrupted`,
+          undefined,
+          undefined
+        );
+        return; // Skip this transition, try again next time step
+      }
+
       this.state.currentPhaseIndex++;
       if (this.state.currentPhaseIndex < this.coa.phases.length) {
         const nextPhase = this.coa.phases[this.state.currentPhaseIndex];

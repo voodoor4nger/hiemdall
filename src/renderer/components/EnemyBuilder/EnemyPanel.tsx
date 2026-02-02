@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useScenarioStore } from '../../store';
 import { OPFOR_TEMPLATES, getOPFORTemplate, OPFORTemplate } from '../../../data/opforTemplates';
-import { EnemyUnit, EnemyBehavior, EnemyPosture, Echelon, EnvironmentConfig } from '../../../shared/types';
+import { EnemyUnit, EnemyBehavior, EnemyPosture, Echelon, EnvironmentConfig, EW_PRESETS, EWEnvironment } from '../../../shared/types';
 import { Users, Plus, Trash2, ChevronDown, ChevronRight, Target, Shield, AlertTriangle, Info } from 'lucide-react';
 import { HostileUnitSymbol } from '../symbols/MilSymbol';
 
@@ -21,7 +21,8 @@ const ENVIRONMENT_PRESETS: Record<string, { label: string; description: string; 
         medevac: { available: true, weatherRestricted: true },
         isr: { available: true, probability: 0.95 }
       },
-      frictionEvents: { enabled: true, eventsPerHour: 0.2, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } }
+      frictionEvents: { enabled: true, eventsPerHour: 0.2, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } },
+      electronicWarfare: { level: 'permissive', effects: EW_PRESETS.permissive }
     }
   },
   realistic: {
@@ -38,7 +39,8 @@ const ENVIRONMENT_PRESETS: Record<string, { label: string; description: string; 
         medevac: { available: true, weatherRestricted: true },
         isr: { available: true, probability: 0.80 }
       },
-      frictionEvents: { enabled: true, eventsPerHour: 0.5, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } }
+      frictionEvents: { enabled: true, eventsPerHour: 0.5, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } },
+      electronicWarfare: { level: 'contested', effects: EW_PRESETS.contested }
     }
   },
   degraded: {
@@ -55,7 +57,8 @@ const ENVIRONMENT_PRESETS: Record<string, { label: string; description: string; 
         medevac: { available: true, weatherRestricted: true },
         isr: { available: false, probability: 0 }
       },
-      frictionEvents: { enabled: true, eventsPerHour: 1.0, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } }
+      frictionEvents: { enabled: true, eventsPerHour: 1.0, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } },
+      electronicWarfare: { level: 'contested', effects: EW_PRESETS.contested }
     }
   },
   worstCase: {
@@ -72,10 +75,18 @@ const ENVIRONMENT_PRESETS: Record<string, { label: string; description: string; 
         medevac: { available: false, weatherRestricted: true },
         isr: { available: false, probability: 0 }
       },
-      frictionEvents: { enabled: true, eventsPerHour: 1.5, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } }
+      frictionEvents: { enabled: true, eventsPerHour: 1.5, eventWeights: { vehicle_breakdown: 0.3, navigation_error: 0.2, comms_failure: 0.15, fratricide: 0.05, supply_delay: 0.2, command_confusion: 0.1 } },
+      electronicWarfare: { level: 'denied', effects: EW_PRESETS.denied }
     }
   }
 };
+
+// EW environment level labels and descriptions
+const EW_LEVEL_OPTIONS: { value: EWEnvironment; label: string; description: string }[] = [
+  { value: 'permissive', label: 'Permissive', description: 'Minimal enemy EW capability, near-peer threat unlikely' },
+  { value: 'contested', label: 'Contested', description: 'Enemy EW present, degraded comms/navigation expected' },
+  { value: 'denied', label: 'Denied', description: 'Heavy enemy EW, severe degradation of electronic systems' },
+];
 
 const ECHELON_OPTIONS: { value: Echelon; label: string }[] = [
   { value: 'team', label: 'Team (2-4)' },
@@ -902,6 +913,170 @@ export function EnemyPanel() {
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Electronic Warfare */}
+          <div className="border border-slate-700 rounded-lg p-4">
+            <h4 className="text-sm font-semibold text-slate-300 mb-3">
+              Electronic Warfare Environment
+            </h4>
+            <p className="text-xs text-slate-500 mb-3">
+              Model enemy EW effects on communications, navigation, and fire control systems.
+            </p>
+
+            {/* EW Level Selector */}
+            <div className="mb-4">
+              <label className="block text-xs text-slate-400 mb-2">Environment Level</label>
+              <div className="flex gap-2">
+                {EW_LEVEL_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    onClick={() => updateEnvironment({
+                      electronicWarfare: {
+                        level: option.value,
+                        effects: EW_PRESETS[option.value],
+                      }
+                    })}
+                    className={`px-3 py-1.5 text-xs rounded transition-colors ${
+                      environmentConfig.electronicWarfare.level === option.value
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
+                    }`}
+                    title={option.description}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {EW_LEVEL_OPTIONS.find(o => o.value === environmentConfig.electronicWarfare.level)?.description}
+              </p>
+            </div>
+
+            {/* EW Effects Detail */}
+            <div className="space-y-3 border-t border-slate-700 pt-3">
+              <h5 className="text-xs font-semibold text-slate-400">Effect Probabilities (per time step)</h5>
+
+              {/* Comms Jamming */}
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Comms Jamming: {(environmentConfig.electronicWarfare.effects.commsJamming * 100).toFixed(0)}%
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={environmentConfig.electronicWarfare.effects.commsJamming * 100}
+                  onChange={(e) => updateEnvironment({
+                    electronicWarfare: {
+                      ...environmentConfig.electronicWarfare,
+                      effects: {
+                        ...environmentConfig.electronicWarfare.effects,
+                        commsJamming: parseInt(e.target.value) / 100,
+                      }
+                    }
+                  })}
+                  className="w-full"
+                />
+                <p className="text-xs text-slate-600">Coordination penalty, fire support delays</p>
+              </div>
+
+              {/* GPS Jamming */}
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  GPS Jamming: {(environmentConfig.electronicWarfare.effects.gpsJamming * 100).toFixed(0)}%
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={environmentConfig.electronicWarfare.effects.gpsJamming * 100}
+                  onChange={(e) => updateEnvironment({
+                    electronicWarfare: {
+                      ...environmentConfig.electronicWarfare,
+                      effects: {
+                        ...environmentConfig.electronicWarfare.effects,
+                        gpsJamming: parseInt(e.target.value) / 100,
+                      }
+                    }
+                  })}
+                  className="w-full"
+                />
+                <p className="text-xs text-slate-600">Navigation errors, movement delays</p>
+              </div>
+
+              {/* Radar/ISR Degradation */}
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Radar/ISR Degradation: {(environmentConfig.electronicWarfare.effects.radarDegradation * 100).toFixed(0)}%
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={environmentConfig.electronicWarfare.effects.radarDegradation * 100}
+                  onChange={(e) => updateEnvironment({
+                    electronicWarfare: {
+                      ...environmentConfig.electronicWarfare,
+                      effects: {
+                        ...environmentConfig.electronicWarfare.effects,
+                        radarDegradation: parseInt(e.target.value) / 100,
+                      }
+                    }
+                  })}
+                  className="w-full"
+                />
+                <p className="text-xs text-slate-600">Reduced reconnaissance effectiveness</p>
+              </div>
+
+              {/* Drone Vulnerability */}
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Drone Vulnerability: {(environmentConfig.electronicWarfare.effects.droneVulnerability * 100).toFixed(0)}%
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={environmentConfig.electronicWarfare.effects.droneVulnerability * 100}
+                  onChange={(e) => updateEnvironment({
+                    electronicWarfare: {
+                      ...environmentConfig.electronicWarfare,
+                      effects: {
+                        ...environmentConfig.electronicWarfare.effects,
+                        droneVulnerability: parseInt(e.target.value) / 100,
+                      }
+                    }
+                  })}
+                  className="w-full"
+                />
+                <p className="text-xs text-slate-600">Chance of losing UAS to enemy EW</p>
+              </div>
+
+              {/* Fire Control Degradation */}
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Fire Control Degradation: {(environmentConfig.electronicWarfare.effects.fireControlDegradation * 100).toFixed(0)}%
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={environmentConfig.electronicWarfare.effects.fireControlDegradation * 100}
+                  onChange={(e) => updateEnvironment({
+                    electronicWarfare: {
+                      ...environmentConfig.electronicWarfare,
+                      effects: {
+                        ...environmentConfig.electronicWarfare.effects,
+                        fireControlDegradation: parseInt(e.target.value) / 100,
+                      }
+                    }
+                  })}
+                  className="w-full"
+                />
+                <p className="text-xs text-slate-600">Reduced artillery/CAS accuracy</p>
+              </div>
+            </div>
           </div>
 
           {/* TC 7-100 Reference */}

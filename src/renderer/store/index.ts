@@ -123,6 +123,16 @@ const defaultEnvironmentConfig: EnvironmentConfig = {
       command_confusion: 0.1,
     },
   },
+  electronicWarfare: {
+    level: 'permissive',
+    effects: {
+      commsJamming: 0.02,
+      gpsJamming: 0.01,
+      radarDegradation: 0.05,
+      droneVulnerability: 0.05,
+      fireControlDegradation: 0.05,
+    },
+  },
 };
 
 export const useScenarioStore = create<ScenarioState>()(

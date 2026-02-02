@@ -934,6 +934,17 @@ const DEMO_ENVIRONMENT: EnvironmentConfig = {
       command_confusion: 0.10,
     },
   },
+  // EW environment - contested spectrum in this scenario
+  electronicWarfare: {
+    level: 'contested',
+    effects: {
+      commsJamming: 0.15,          // 15% chance of comms failure per time step
+      gpsJamming: 0.10,            // 10% chance of GPS degradation per time step
+      radarDegradation: 0.25,      // 25% reduction in ISR effectiveness
+      droneVulnerability: 0.30,    // 30% chance of drone loss
+      fireControlDegradation: 0.20, // 20% reduction in fire support accuracy
+    },
+  },
 };
 
 // ============================================================================
