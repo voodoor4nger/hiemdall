@@ -1,0 +1,615 @@
+// ============================================================
+// BATTLEFIELD GRAPH
+// ============================================================
+
+export interface Scenario {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: Date;
+  updatedAt: Date;
+
+  // The battlefield
+  battlefield: Battlefield;
+
+  // Friendly units available
+  friendlyUnits: Unit[];
+
+  // Enemy situation
+  enemySituation: EnemySituation;
+
+  // Friendly COAs to compare
+  coas: COA[];
+
+  // Global variables that affect simulation
+  environmentConfig: EnvironmentConfig;
+}
+
+export interface Battlefield {
+  // Background image (uploaded map/terrain)
+  backgroundImage?: string;
+
+  // Map scale calibration (pixels per kilometer)
+  // Set via calibration tool where user draws a reference distance
+  mapScale?: {
+    pixelsPerKm: number;
+    calibratedAt?: Date;
+  };
+
+  // Graph representation
+  nodes: BattlefieldNode[];
+  edges: BattlefieldEdge[];
+}
+
+export interface BattlefieldNode {
+  id: string;
+  type: NodeType;
+  name: string; // "NAI 3001", "OBJ LION", "PL KAREN"
+
+  // Position on canvas (for visualization)
+  position: { x: number; y: number };
+
+  // Simulation properties
+  terrainType: TerrainType;
+  controlledBy: 'friendly' | 'enemy' | 'neutral';
+
+  // Optional properties based on type
+  properties: NodeProperties;
+}
+
+export type NodeType =
+  | 'phase_line'
+  | 'objective'
+  | 'nai' // Named Area of Interest
+  | 'key_terrain'
+  | 'crossing_site' // Bridge, ford, etc.
+  | 'assembly_area'
+  | 'supply_point';
+
+export type TerrainType =
+  | 'unrestricted' // Open terrain, fast movement
+  | 'restricted' // Slow movement (urban, forest)
+  | 'severely_restricted' // Very slow (mountains, swamp)
+  | 'impassable';
+
+export interface NodeProperties {
+  // For crossing sites
+  crossingType?: 'bridge' | 'ford' | 'assault_crossing';
+  crossingCapacity?: number; // Units per hour
+  destructible?: boolean;
+  intactProbability?: number; // 0-1, used in simulation
+
+  // For supply points
+  fuelAvailable?: number; // Gallons
+  ammoAvailable?: number; // Abstract units
+
+  // For objectives
+  isEndState?: boolean; // Taking this = mission success
+
+  // Defensive value
+  defensiveModifier?: number; // Multiplier for defenders (1.0 = none, 1.5 = +50%)
+}
+
+export interface BattlefieldEdge {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+
+  // Route properties
+  name?: string; // "ROUTE BLUE"
+  distance: number; // Kilometers
+  routeType: RouteType;
+
+  // Calculated movement times (hours) based on unit type
+  movementTimeByUnitType: {
+    armor: number;
+    mechanized: number;
+    light: number;
+    wheeled: number;
+  };
+}
+
+export type RouteType =
+  | 'highway' // Fast, predictable
+  | 'improved_road' // Good speed
+  | 'unimproved_road' // Slower
+  | 'trail' // Slow, limited vehicles
+  | 'cross_country'; // Slowest, most flexible
+
+// ============================================================
+// UNITS
+// ============================================================
+
+export interface Unit {
+  id: string;
+  name: string; // "1-87 IN", "A/1-64 AR"
+  templateId: string; // References UnitTemplate
+  side: 'friendly' | 'enemy';
+
+  // Current state (changes during simulation)
+  currentNodeId: string;
+  status: UnitStatus;
+
+  // Resources
+  fuelLevel: number; // Percentage 0-100
+  ammoLevel: number; // Percentage 0-100
+  strength: number; // Percentage 0-100 (personnel/vehicles)
+
+  // Overrides from template (optional)
+  combatPowerOverride?: number;
+  speedOverride?: number;
+}
+
+export type UnitStatus =
+  | 'ready'
+  | 'moving'
+  | 'engaged'
+  | 'consolidating'
+  | 'combat_ineffective'
+  | 'destroyed';
+
+export interface UnitTemplate {
+  id: string;
+  name: string; // "Armor Company (M1A2)"
+  echelon: Echelon;
+  type: UnitType;
+
+  // Base combat stats
+  combatPower: number; // Abstract 0-100
+
+  // Movement
+  speedRoad: number; // km/hr
+  speedCrossCountry: number; // km/hr
+  speedRestricted: number; // km/hr
+
+  // Logistics
+  fuelCapacityHours: number; // Hours of movement at cruise
+  fuelConsumptionMoving: number; // Gallons per hour
+  fuelConsumptionStationary: number;
+  ammoLoadEngagements: number; // Number of fights before resupply needed
+
+  // Effectiveness modifiers
+  vsArmor: number; // Multiplier vs armor (1.0 = neutral)
+  vsInfantry: number;
+  vsFortified: number;
+
+  // Resilience
+  defensiveBonus: number; // When defending (1.0 = none)
+}
+
+export type Echelon =
+  | 'team'
+  | 'squad'
+  | 'platoon'
+  | 'company'
+  | 'battalion'
+  | 'brigade';
+
+export type UnitType =
+  | 'armor'
+  | 'mechanized_infantry'
+  | 'light_infantry'
+  | 'cavalry'
+  | 'artillery'
+  | 'engineer'
+  | 'aviation'
+  | 'logistics';
+
+// ============================================================
+// ENEMY SITUATION (SITTEMP)
+// ============================================================
+
+export interface EnemySituation {
+  units: EnemyUnit[];
+  overallPosture: EnemyPosture;
+  reinforcementConfig: ReinforcementConfig;
+}
+
+export interface EnemyUnit extends Unit {
+  // Probability this unit is actually present (fog of war)
+  presenceProbability: number; // 0-1
+
+  // Strength estimate range
+  strengthEstimate: {
+    min: Echelon; // "At least a platoon"
+    likely: Echelon; // "Probably a company"
+    max: Echelon; // "Could be a battalion"
+    confidence: number; // 0-1
+  };
+
+  // Behavior
+  behavior: EnemyBehavior;
+}
+
+export type EnemyPosture = 'defend' | 'delay' | 'attack' | 'withdraw';
+
+export type EnemyBehavior =
+  | 'static' // Stays in place
+  | 'defend_then_withdraw'
+  | 'counterattack'
+  | 'reinforce_adjacent' // Moves to support nearby units
+  | 'ambush'; // Hidden until triggered
+
+export interface ReinforcementConfig {
+  enabled: boolean;
+  sourceNodeId?: string;
+  triggerCondition: 'time' | 'friendly_contact' | 'objective_threatened';
+  triggerValue?: number; // Hours if time-based
+  reinforcementStrength: Echelon;
+}
+
+// ============================================================
+// COURSE OF ACTION (COA)
+// ============================================================
+
+/**
+ * Victory conditions specific to a COA
+ * Allows different COAs to have different success criteria
+ */
+export interface VictoryConditions {
+  /** Node IDs that must be captured for mission success */
+  requiredObjectives: string[];
+  /** 'all' = must capture every objective, 'any' = capture at least one */
+  conditionType: 'all' | 'any';
+  /** COA-specific time limit in hours, or null for no time constraint */
+  timeLimit: number | null;
+  /** Additional success criteria */
+  additionalConditions?: {
+    /** Maximum acceptable friendly casualties (percentage) */
+    maxCasualties?: number;
+    /** Unit ID that must survive (e.g., CAV for recon) */
+    preserveUnit?: string;
+  };
+}
+
+export interface COA {
+  id: string;
+  name: string; // "COA 1: Northern Approach"
+  description: string;
+
+  // Phases
+  phases: Phase[];
+
+  // Unit assignments
+  unitAssignments: UnitAssignment[];
+
+  // Explicit assumptions (for tracking)
+  assumptions: Assumption[];
+
+  // Decision points
+  decisionPoints: DecisionPoint[];
+
+  // COA-specific victory conditions
+  victoryConditions?: VictoryConditions;
+}
+
+export interface Phase {
+  id: string;
+  name: string; // "Phase 1: Movement to Contact"
+  order: number;
+
+  // Timing
+  plannedStartTime: number; // Hours from H-hour
+  plannedDuration: number; // Hours
+
+  // Success criteria
+  successCriteria: PhaseCriteria[];
+
+  // What triggers next phase
+  transitionTrigger: 'time' | 'criteria_met' | 'manual';
+}
+
+export interface PhaseCriteria {
+  type: 'control_node' | 'destroy_enemy' | 'time_elapsed';
+  targetNodeId?: string;
+  targetUnitId?: string;
+  targetTime?: number;
+}
+
+export interface UnitAssignment {
+  unitId: string;
+  role: 'main_effort' | 'supporting' | 'reserve' | 'security';
+
+  // Route through the battlefield
+  route: RouteSegment[];
+
+  // Timing
+  startTime: number; // Hours from H-hour
+}
+
+export interface RouteSegment {
+  edgeId: string;
+  action: 'move' | 'assault' | 'support_by_fire' | 'occupy' | 'bypass';
+
+  // Optional: pause at destination
+  holdTime?: number; // Hours
+}
+
+export interface Assumption {
+  id: string;
+  category: AssumptionCategory;
+  description: string; // "Bridge at NAI 3002 is intact"
+  confidence: number; // 0-1
+
+  // What happens if wrong (for analysis)
+  impactIfWrong: 'low' | 'medium' | 'high' | 'catastrophic';
+
+  // Link to simulation variable
+  linkedVariable?: string;
+}
+
+export type AssumptionCategory =
+  | 'terrain'
+  | 'weather'
+  | 'enemy'
+  | 'friendly_capability'
+  | 'logistics'
+  | 'timing'
+  | 'external_support';
+
+export interface DecisionPoint {
+  id: string;
+  triggerNodeId: string;
+  triggerCondition: string; // Human readable
+  options: string[]; // What commander decides between
+}
+
+// ============================================================
+// ENVIRONMENT / GLOBAL VARIABLES
+// ============================================================
+
+export interface EnvironmentConfig {
+  weather: WeatherConfig;
+  assetAvailability: AssetAvailability;
+  frictionEvents: FrictionEventConfig;
+}
+
+export interface WeatherConfig {
+  // Each has probability per time period
+  conditions: {
+    clear: number;
+    overcast: number;
+    rain: number;
+    fog: number;
+    storm: number;
+  };
+
+  // How often weather can change
+  changeIntervalHours: number;
+}
+
+export interface AssetAvailability {
+  closeAirSupport: {
+    available: boolean;
+    probability: number; // If available, chance of getting it when requested
+    weatherRestricted: boolean; // Grounded in bad weather?
+  };
+  artillery: {
+    available: boolean;
+    ammoConstraint: number; // Missions available
+  };
+  medevac: {
+    available: boolean;
+    weatherRestricted: boolean;
+  };
+  isr: {
+    available: boolean;
+    probability: number;
+  };
+}
+
+export interface FrictionEventConfig {
+  enabled: boolean;
+  eventsPerHour: number; // Average random events per hour
+
+  // Event types and their weights
+  eventWeights: {
+    vehicle_breakdown: number;
+    navigation_error: number;
+    comms_failure: number;
+    fratricide: number;
+    supply_delay: number;
+    command_confusion: number;
+  };
+}
+
+// ============================================================
+// SIMULATION RESULTS
+// ============================================================
+
+export interface SimulationConfig {
+  iterations: number; // Default 1000
+  randomSeed?: number; // For reproducibility
+  timeStepHours: number; // Simulation granularity (0.5 = 30 min)
+  // Note: Time limits are now COA-specific via victoryConditions.timeLimit
+  // Safety valve (500 hours max) is hardcoded in SimulationEngine
+}
+
+export interface SimulationRun {
+  runNumber: number;
+  randomSeed: number;
+
+  // Initial conditions (rolled at start)
+  initialConditions: {
+    weather: string;
+    bridgeIntact: { [nodeId: string]: boolean };
+    enemyStrengths: { [unitId: string]: Echelon };
+    assetAvailability: { [asset: string]: boolean };
+  };
+
+  // Timeline of events
+  eventLog: SimulationEvent[];
+
+  // Final outcome
+  outcome: SimulationOutcome;
+
+  // Failure location data (when mission fails)
+  failureLocation?: {
+    nodeId: string;
+    nodeName: string;
+    cause: FailureCauseType;
+    unitId: string;
+    unitName: string;
+    timeOfFailure: number;
+  };
+
+  // Unit path history for analysis
+  unitPaths: Record<string, string[]>; // unitId -> [nodeId, nodeId, ...]
+
+  // Unit time tracking for detailed analysis
+  unitTimeTracking?: Record<string, {
+    totalCombatTime: number;
+    totalResupplyWaitTime: number;
+    totalConsolidationTime: number;
+    engagementCount: number;
+    resupplyRequestCount: number;
+  }>;
+}
+
+export type FailureCauseType =
+  | 'excessive_casualties'
+  | 'fuel_exhaustion'
+  | 'ammo_exhaustion'
+  | 'time_exceeded'
+  | 'unit_destroyed'
+  | 'route_blocked'
+  | 'force_destroyed'
+  | 'culmination';
+
+export interface SimulationEvent {
+  time: number; // Hours from H-hour
+  type: SimulationEventType;
+  description: string;
+  involvedUnits?: string[];
+  nodeId?: string;
+  impact: string;
+}
+
+export type SimulationEventType =
+  | 'movement_start'
+  | 'movement_complete'
+  | 'engagement_start'
+  | 'engagement_resolved'
+  | 'objective_captured'
+  | 'unit_destroyed'
+  | 'fuel_critical'
+  | 'ammo_critical'
+  | 'weather_change'
+  | 'reinforcement_arrived'
+  | 'friction_event'
+  | 'phase_transition'
+  | 'mission_success'
+  | 'mission_failure'
+  | 'resupply'
+  | 'emergency_resupply'
+  | 'awaiting_resupply';
+
+export interface SimulationOutcome {
+  success: boolean;
+  endTime: number;
+
+  // Why it ended
+  endCondition:
+    | 'objective_taken'
+    | 'time_limit'           // Explicit COA time limit exceeded
+    | 'force_destroyed'
+    | 'culmination'
+    | 'prolonged_engagement' // Stuck in combat too long (no explicit time limit)
+    | 'stalled'              // Mission stalled - couldn't progress (no explicit time limit)
+    | 'logistics_failure';   // Ran out of supplies waiting for resupply
+
+  // If failed, what caused it
+  failureCause?: FailureCause;
+
+  // Final state
+  finalState: {
+    friendlyLosses: number; // Percentage
+    enemyLosses: number;
+    nodesControlled: string[];
+    objectiveTaken: boolean;
+  };
+}
+
+export interface FailureCause {
+  primary: string; // Main reason
+  contributingFactors: string[]; // Other factors
+  criticalEvent?: SimulationEvent; // The event that sealed failure
+}
+
+// ============================================================
+// ANALYSIS RESULTS
+// ============================================================
+
+export interface AnalysisResults {
+  coaId: string;
+  iterations: number;
+
+  // Overall metrics
+  successRate: number; // 0-1
+  avgCompletionTime: number; // Hours (when successful)
+  avgFriendlyLosses: number; // Percentage
+
+  // Failure analysis
+  failureModes: FailureMode[];
+
+  // Sensitivity analysis
+  sensitivities: SensitivityResult[];
+
+  // Key insights (auto-generated)
+  insights: string[];
+
+  // For comparison
+  comparisonMetrics: {
+    robustness: number; // How often it succeeds under stress
+    ceiling: number; // Best-case performance
+    floor: number; // Worst-case performance
+    variance: number; // How consistent
+  };
+
+  // Location-based failure analysis
+  nodeFailures: NodeFailureData[];
+  edgeFailures: EdgeFailureData[];
+  failureHeatmap: Record<string, number>; // nodeId -> failure rate (0-1)
+}
+
+export interface NodeFailureData {
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+  totalFailures: number;
+  failureRate: number; // failures / total runs
+  byType: {
+    casualties: number;
+    fuel: number;
+    ammo: number;
+    time: number;
+    destroyed: number;
+    blocked: number;
+  };
+}
+
+export interface EdgeFailureData {
+  edgeId: string;
+  fromNode: string;
+  toNode: string;
+  fromNodeName: string;
+  toNodeName: string;
+  totalFailures: number;
+  failureRate: number;
+  avgTimeToFailure: number;
+}
+
+export interface FailureMode {
+  description: string; // "Bridge destroyed at NAI 3002"
+  frequency: number; // 0-1, how often this caused failure
+  avgTimeToFailure: number; // When in timeline this typically happens
+  associatedVariables: string[]; // What correlates with this failure
+}
+
+export interface SensitivityResult {
+  variable: string; // "bridge_intact_NAI3002"
+  successRateWhenTrue: number;
+  successRateWhenFalse: number;
+  impact: number; // Difference
+  criticality: 'low' | 'medium' | 'high' | 'critical';
+}
