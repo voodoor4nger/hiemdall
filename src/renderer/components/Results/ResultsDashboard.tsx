@@ -1,12 +1,13 @@
 import { useState, useMemo } from 'react';
 import { useSimulationStore, useScenarioStore } from '../../store';
-import { BarChart3, TrendingUp, AlertTriangle, FileDown, MapPin, List, PieChart, Layers } from 'lucide-react';
+import { BarChart3, TrendingUp, AlertTriangle, FileDown, MapPin, List, PieChart, Layers, Sparkles } from 'lucide-react';
 import { SuccessRateChart, FailureModesChart, COAComparisonChart, SensitivityChart } from './charts';
 import { ResultsMapView } from './ResultsMapView';
+import { SuccessAnalysisPanel } from './SuccessAnalysisPanel';
 import { exportCOASummarySlide, exportMultipleCOAs } from '../../../utils/exportPowerPoint';
 import { AnalysisResults, NodeFailureData } from '../../../shared/types';
 
-type TabType = 'summary' | 'failures' | 'map';
+type TabType = 'summary' | 'failures' | 'success' | 'map';
 type MapCoaSelection = string | 'combined';
 
 export function ResultsDashboard() {
@@ -187,6 +188,17 @@ export function ResultsDashboard() {
         >
           <List size={16} />
           Failure Modes
+        </button>
+        <button
+          onClick={() => setActiveTab('success')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+            activeTab === 'success'
+              ? 'bg-slate-700 text-white'
+              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
+          }`}
+        >
+          <Sparkles size={16} />
+          Success Analysis
         </button>
         <button
           onClick={() => setActiveTab('map')}
@@ -480,6 +492,32 @@ export function ResultsDashboard() {
                     )}
                   </div>
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'success' && (
+          <div className="space-y-6">
+            {coaResults.map(({ coa, result }) => (
+              <div key={coa?.id} className="bg-slate-800/50 rounded-lg p-6">
+                <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+                  <Sparkles size={20} className="text-yellow-400" />
+                  {coa?.name} - Success Analysis
+                </h3>
+
+                {result.successAggregation ? (
+                  <SuccessAnalysisPanel successAggregation={result.successAggregation} />
+                ) : (
+                  <div className="text-center py-12 text-slate-400">
+                    <AlertTriangle size={48} className="mx-auto mb-4 opacity-50" />
+                    <p className="text-lg mb-2">No Successful Runs</p>
+                    <p className="text-sm">
+                      This COA had no successful runs to analyze.
+                      {result.successRate === 0 && ' Consider reviewing the failure analysis to understand why.'}
+                    </p>
+                  </div>
+                )}
               </div>
             ))}
           </div>

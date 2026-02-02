@@ -18,6 +18,9 @@ import {
   FailureCauseType,
   NodeFailureData,
   EdgeFailureData,
+  SuccessAnalysis,
+  SuccessAggregation,
+  SuccessCorrelation,
 } from '../../shared/types';
 import { getUnitTemplate } from '../../data/unitTemplates';
 import { getOPFORTemplate, calculateOPFORCombatPower } from '../../data/opforTemplates';
@@ -113,6 +116,19 @@ interface SimulationState {
 
   // Unit path history (for replay/analysis)
   unitPaths: Record<string, string[]>;
+
+  // Success analysis tracking
+  combatEngagements: Array<{
+    nodeId: string;
+    nodeName: string;
+    enemyStrength: number;
+    friendlyLossesInEngagement: number;
+    enemyDestroyed: boolean;
+    duration: number;
+    startTime: number;
+  }>;
+  enemiesAvoided: number;  // Enemies that weren't present due to probability
+  enemiesEngaged: number;  // Enemies that were present and engaged
 }
 
 interface UnitState {
@@ -252,6 +268,9 @@ export class SimulationEngine {
       unitTimeTracking[unitId] = { ...unit.timeTracking };
     }
 
+    // Build success analysis if mission succeeded
+    const successAnalysis = this.buildSuccessAnalysis();
+
     return {
       runNumber: 0, // Set by caller
       randomSeed: this.rng['seed'],
@@ -261,6 +280,7 @@ export class SimulationEngine {
       failureLocation: this.state.failureLocation,
       unitPaths: this.state.unitPaths,
       unitTimeTracking,
+      successAnalysis,
     };
   }
 
@@ -281,6 +301,9 @@ export class SimulationEngine {
       missionSuccess: null,
       endCondition: null,
       unitPaths: {},
+      combatEngagements: [],
+      enemiesAvoided: 0,
+      enemiesEngaged: 0,
     };
 
     // Initialize node control
@@ -340,6 +363,8 @@ export class SimulationEngine {
     for (const enemy of this.scenario.enemySituation.units) {
       // Roll if enemy is present
       if (!this.rng.nextBool(enemy.presenceProbability)) {
+        // Track avoided enemies for success analysis
+        this.state.enemiesAvoided++;
         continue; // Enemy not present in this iteration
       }
 
@@ -1050,6 +1075,24 @@ export class SimulationEngine {
       this.state.nodeControl.set(nodeId, 'friendly');
       this.logEvent('engagement_resolved', `Friendly forces secured ${this.getNodeName(nodeId)}`, stillEngagedFriendlies.map(u => u.id), nodeId);
 
+      // Track this engagement for success analysis
+      const engagementStartTime = Math.min(...stillEngagedFriendlies
+        .filter(u => u.engagementStartTime !== undefined)
+        .map(u => u.engagementStartTime!));
+      const engagementDuration = this.state.currentTime - (isNaN(engagementStartTime) ? this.state.currentTime : engagementStartTime);
+
+      const allEnemiesDestroyed = enemies.every(e => e.status === 'destroyed' || e.strength <= 0);
+      this.state.combatEngagements.push({
+        nodeId,
+        nodeName: this.getNodeName(nodeId),
+        enemyStrength: enemyCombatPower,
+        friendlyLossesInEngagement: friendlyLosses,
+        enemyDestroyed: allEnemiesDestroyed,
+        duration: engagementDuration,
+        startTime: isNaN(engagementStartTime) ? this.state.currentTime : engagementStartTime,
+      });
+      this.state.enemiesEngaged++;
+
       if (node?.type === 'objective') {
         this.logEvent('objective_captured', `Objective ${node.name} captured`, stillEngagedFriendlies.map(u => u.id), nodeId);
       }
@@ -1718,6 +1761,134 @@ export class SimulationEngine {
       criticalEvent: criticalEvents[criticalEvents.length - 1],
     };
   }
+
+  /**
+   * Build success analysis data when the mission succeeds
+   * Captures details about what went right for later aggregation
+   */
+  private buildSuccessAnalysis(): SuccessAnalysis | undefined {
+    if (!this.state.missionSuccess) {
+      return undefined;
+    }
+
+    // Build route information for each unit
+    const routesTaken: SuccessAnalysis['routesTaken'] = [];
+    for (const [unitId, unit] of this.state.friendlyUnits) {
+      const path = this.state.unitPaths[unitId] || [];
+      if (path.length > 0) {
+        const routeDescription = path.map(nodeId => this.getNodeName(nodeId)).join(' → ');
+        routesTaken.push({
+          unitId,
+          unitName: unit.name,
+          route: path,
+          routeDescription,
+          totalTime: this.state.currentTime,
+          contactsAvoided: this.state.enemiesAvoided,
+          contactsEngaged: this.state.enemiesEngaged,
+        });
+      }
+    }
+
+    // Build combat engagement records
+    const combatEngagements: SuccessAnalysis['combatEngagements'] = this.state.combatEngagements.map(eng => ({
+      nodeId: eng.nodeId,
+      nodeName: eng.nodeName,
+      enemyStrength: eng.enemyStrength,
+      friendlyLosses: eng.friendlyLossesInEngagement,
+      enemyDestroyed: eng.enemyDestroyed,
+      duration: eng.duration,
+      outcome: eng.enemyDestroyed ? 'enemy_destroyed' as const : 'victory' as const,
+    }));
+
+    // Calculate timing breakdown
+    let totalCombatTime = 0;
+    let totalConsolidationTime = 0;
+    let totalWaitTime = 0;
+    let totalResupplyEvents = 0;
+    let avgFinalFuel = 0;
+    let avgFinalAmmo = 0;
+    let unitCount = 0;
+
+    for (const [_, unit] of this.state.friendlyUnits) {
+      totalCombatTime += unit.timeTracking.totalCombatTime;
+      totalConsolidationTime += unit.timeTracking.totalConsolidationTime;
+      totalWaitTime += unit.timeTracking.totalResupplyWaitTime;
+      totalResupplyEvents += unit.timeTracking.resupplyRequestCount;
+      avgFinalFuel += unit.fuelLevel;
+      avgFinalAmmo += unit.ammoLevel;
+      unitCount++;
+    }
+
+    if (unitCount > 0) {
+      avgFinalFuel /= unitCount;
+      avgFinalAmmo /= unitCount;
+    }
+
+    const movementTime = this.state.currentTime - totalCombatTime - totalConsolidationTime - totalWaitTime;
+
+    // Identify favorable conditions
+    const favorableConditions: SuccessAnalysis['favorableConditions'] = [];
+
+    // Weather was clear
+    if (this.state.weather === 'clear') {
+      favorableConditions.push({
+        type: 'weather_clear',
+        description: 'Weather remained clear throughout',
+        probability: this.scenario.environmentConfig.weather.conditions.clear || 0.4,
+      });
+    }
+
+    // Bridges intact
+    for (const [nodeId, intact] of this.state.bridgeIntact) {
+      if (intact) {
+        const node = this.nodes.get(nodeId);
+        if (node?.type === 'crossing_site' && node.properties.destructible) {
+          favorableConditions.push({
+            type: 'bridge_intact',
+            description: `Bridge at ${node.name} was intact`,
+            probability: node.properties.intactProbability ?? 0.8,
+          });
+        }
+      }
+    }
+
+    // Enemies avoided (low presence probability helped)
+    if (this.state.enemiesAvoided > 0) {
+      favorableConditions.push({
+        type: 'enemy_absent',
+        description: `${this.state.enemiesAvoided} enemy unit(s) not present`,
+        probability: 0.5, // Average estimate
+      });
+    }
+
+    // Low friction
+    const frictionEvents = this.state.events.filter(e => e.type === 'friction_event').length;
+    if (frictionEvents <= 1) {
+      favorableConditions.push({
+        type: 'low_friction',
+        description: frictionEvents === 0 ? 'No friction events occurred' : 'Minimal friction (1 event)',
+        probability: 0.3, // Low friction is less common
+      });
+    }
+
+    return {
+      routesTaken,
+      combatEngagements,
+      timing: {
+        totalTime: this.state.currentTime,
+        movementTime: Math.max(0, movementTime),
+        combatTime: totalCombatTime,
+        consolidationTime: totalConsolidationTime,
+        waitTime: totalWaitTime,
+      },
+      resources: {
+        finalFuelLevel: avgFinalFuel,
+        finalAmmoLevel: avgFinalAmmo,
+        resupplyEvents: totalResupplyEvents,
+      },
+      favorableConditions,
+    };
+  }
 }
 
 // ============================================================
@@ -1786,6 +1957,9 @@ function analyzeResults(coaId: string, runs: SimulationRun[]): AnalysisResults {
   // Analyze failure locations
   const { nodeFailures, edgeFailures, failureHeatmap } = analyzeFailureLocations(failedRuns, runs.length);
 
+  // Analyze success factors
+  const successAggregation = analyzeSuccessFactors(runs, successfulRuns, failedRuns);
+
   return {
     coaId,
     iterations: runs.length,
@@ -1804,6 +1978,7 @@ function analyzeResults(coaId: string, runs: SimulationRun[]): AnalysisResults {
     nodeFailures,
     edgeFailures,
     failureHeatmap,
+    successAggregation,
   };
 }
 
@@ -2232,4 +2407,434 @@ function calculateVariance(values: number[]): number {
   const mean = values.reduce((a, b) => a + b, 0) / values.length;
   const squaredDiffs = values.map(v => Math.pow(v - mean, 2));
   return Math.sqrt(squaredDiffs.reduce((a, b) => a + b, 0) / values.length);
+}
+
+// ============================================================
+// SUCCESS ANALYSIS
+// ============================================================
+
+/**
+ * Analyze what factors correlated with successful runs
+ */
+function analyzeSuccessFactors(
+  allRuns: SimulationRun[],
+  successfulRuns: SimulationRun[],
+  failedRuns: SimulationRun[]
+): SuccessAggregation | undefined {
+  if (successfulRuns.length === 0) {
+    return undefined;
+  }
+
+  const totalSuccesses = successfulRuns.length;
+  const successRate = totalSuccesses / allRuns.length;
+
+  // Time distribution for successful runs
+  const successTimes = successfulRuns.map(r => r.outcome.endTime);
+  const avgCompletionTime = successTimes.reduce((a, b) => a + b, 0) / successTimes.length;
+  const minCompletionTime = Math.min(...successTimes);
+  const maxCompletionTime = Math.max(...successTimes);
+  const completionTimeStdDev = calculateVariance(successTimes);
+
+  // Casualty distribution for successes
+  const successLosses = successfulRuns.map(r => r.outcome.finalState.friendlyLosses);
+  const avgLossesOnSuccess = successLosses.reduce((a, b) => a + b, 0) / successLosses.length;
+  const minLossesOnSuccess = Math.min(...successLosses);
+  const maxLossesOnSuccess = Math.max(...successLosses);
+
+  // Calculate success correlations
+  const successCorrelations = calculateSuccessCorrelations(allRuns, successfulRuns, failedRuns);
+
+  // Analyze route performance
+  const routeSuccessRates = analyzeRoutePerformance(allRuns);
+
+  // Analyze node performance
+  const nodePerformance = analyzeNodePerformance(allRuns, successfulRuns);
+
+  // Calculate luck factors
+  const luckFactors = calculateLuckFactors(successfulRuns, failedRuns);
+
+  // Generate success insights
+  const successInsights = generateSuccessInsights(
+    successRate,
+    avgCompletionTime,
+    completionTimeStdDev,
+    avgLossesOnSuccess,
+    successCorrelations,
+    luckFactors
+  );
+
+  return {
+    totalSuccesses,
+    successRate,
+    avgCompletionTime,
+    minCompletionTime,
+    maxCompletionTime,
+    completionTimeStdDev,
+    avgLossesOnSuccess,
+    minLossesOnSuccess,
+    maxLossesOnSuccess,
+    successCorrelations,
+    routeSuccessRates,
+    nodePerformance,
+    successInsights,
+    luckFactors,
+  };
+}
+
+/**
+ * Calculate correlations between various factors and mission success
+ */
+function calculateSuccessCorrelations(
+  allRuns: SimulationRun[],
+  successfulRuns: SimulationRun[],
+  failedRuns: SimulationRun[]
+): SuccessCorrelation[] {
+  const factors: Array<{
+    key: string;
+    displayName: string;
+    check: (r: SimulationRun) => boolean;
+  }> = [
+    {
+      key: 'weather_clear',
+      displayName: 'Clear Weather',
+      check: (r) => r.initialConditions.weather === 'clear',
+    },
+    {
+      key: 'weather_not_storm',
+      displayName: 'No Storm',
+      check: (r) => r.initialConditions.weather !== 'storm',
+    },
+    {
+      key: 'low_friction',
+      displayName: 'Low Friction Events',
+      check: (r) => r.eventLog.filter(e => e.type === 'friction_event').length <= 1,
+    },
+    {
+      key: 'few_engagements',
+      displayName: 'Few Combat Engagements',
+      check: (r) => r.eventLog.filter(e => e.type === 'engagement_start').length <= 2,
+    },
+    {
+      key: 'no_resupply_needed',
+      displayName: 'No Resupply Needed',
+      check: (r) => !r.eventLog.some(e => e.type === 'awaiting_resupply' || e.type === 'emergency_resupply'),
+    },
+  ];
+
+  // Add bridge-specific factors
+  const bridgeNodes = new Set<string>();
+  for (const run of allRuns) {
+    for (const nodeId of Object.keys(run.initialConditions.bridgeIntact)) {
+      bridgeNodes.add(nodeId);
+    }
+  }
+
+  for (const nodeId of bridgeNodes) {
+    factors.push({
+      key: `bridge_intact_${nodeId}`,
+      displayName: `Bridge ${nodeId} Intact`,
+      check: (r) => r.initialConditions.bridgeIntact[nodeId] === true,
+    });
+  }
+
+  const correlations: SuccessCorrelation[] = [];
+
+  for (const factor of factors) {
+    const successesWithFactor = successfulRuns.filter(factor.check).length;
+    const failuresWithFactor = failedRuns.filter(factor.check).length;
+
+    const presenceInSuccesses = successfulRuns.length > 0
+      ? (successesWithFactor / successfulRuns.length) * 100
+      : 0;
+    const presenceInFailures = failedRuns.length > 0
+      ? (failuresWithFactor / failedRuns.length) * 100
+      : 0;
+
+    const correlationStrength = presenceInSuccesses - presenceInFailures;
+
+    let interpretation: SuccessCorrelation['interpretation'];
+    if (correlationStrength > 20) interpretation = 'STRONGLY_FAVORS_SUCCESS';
+    else if (correlationStrength > 10) interpretation = 'favors_success';
+    else if (correlationStrength < -20) interpretation = 'STRONGLY_FAVORS_FAILURE';
+    else if (correlationStrength < -10) interpretation = 'favors_failure';
+    else interpretation = 'neutral';
+
+    correlations.push({
+      factor: factor.key,
+      factorDisplayName: factor.displayName,
+      presenceInSuccesses,
+      presenceInFailures,
+      correlationStrength,
+      interpretation,
+    });
+  }
+
+  // Sort by absolute correlation strength
+  return correlations.sort((a, b) => Math.abs(b.correlationStrength) - Math.abs(a.correlationStrength));
+}
+
+/**
+ * Analyze which routes were most successful
+ */
+function analyzeRoutePerformance(allRuns: SimulationRun[]): SuccessAggregation['routeSuccessRates'] {
+  const routeStats = new Map<string, {
+    timesUsed: number;
+    successes: number;
+    failures: number;
+    successTimes: number[];
+    successLosses: number[];
+    description: string;
+  }>();
+
+  for (const run of allRuns) {
+    // Create a route key from the first unit's path (main effort typically)
+    const unitPaths = Object.values(run.unitPaths);
+    if (unitPaths.length === 0) continue;
+
+    const mainPath = unitPaths[0];
+    if (mainPath.length < 2) continue;
+
+    const routeKey = mainPath.join('->');
+    const routeDescription = mainPath.join(' → ');
+
+    if (!routeStats.has(routeKey)) {
+      routeStats.set(routeKey, {
+        timesUsed: 0,
+        successes: 0,
+        failures: 0,
+        successTimes: [],
+        successLosses: [],
+        description: routeDescription,
+      });
+    }
+
+    const stats = routeStats.get(routeKey)!;
+    stats.timesUsed++;
+
+    if (run.outcome.success) {
+      stats.successes++;
+      stats.successTimes.push(run.outcome.endTime);
+      stats.successLosses.push(run.outcome.finalState.friendlyLosses);
+    } else {
+      stats.failures++;
+    }
+  }
+
+  // Convert to array and calculate rates
+  const results: SuccessAggregation['routeSuccessRates'] = [];
+  for (const [routeKey, stats] of routeStats) {
+    if (stats.timesUsed < 2) continue; // Skip routes used only once
+
+    const avgTimeWhenSuccessful = stats.successTimes.length > 0
+      ? stats.successTimes.reduce((a, b) => a + b, 0) / stats.successTimes.length
+      : 0;
+    const avgLossesWhenSuccessful = stats.successLosses.length > 0
+      ? stats.successLosses.reduce((a, b) => a + b, 0) / stats.successLosses.length
+      : 0;
+
+    results.push({
+      routeDescription: stats.description,
+      routeKey,
+      timesUsed: stats.timesUsed,
+      successesViaRoute: stats.successes,
+      failuresViaRoute: stats.failures,
+      successRate: (stats.successes / stats.timesUsed) * 100,
+      avgTimeWhenSuccessful,
+      avgLossesWhenSuccessful,
+    });
+  }
+
+  // Sort by success rate (descending)
+  return results.sort((a, b) => b.successRate - a.successRate);
+}
+
+/**
+ * Analyze performance at each node
+ */
+function analyzeNodePerformance(
+  allRuns: SimulationRun[],
+  _successfulRuns: SimulationRun[]
+): SuccessAggregation['nodePerformance'] {
+  const nodeStats = new Map<string, {
+    timesReached: number;
+    reachedInSuccesses: number;
+    totalTimeToReach: number;
+    totalLossesAtReach: number;
+    enemyPresentCount: number;
+  }>();
+
+  // Track node visits
+  for (const run of allRuns) {
+    const nodesVisited = new Set<string>();
+
+    for (const path of Object.values(run.unitPaths)) {
+      for (const nodeId of path) {
+        if (nodesVisited.has(nodeId)) continue;
+        nodesVisited.add(nodeId);
+
+        if (!nodeStats.has(nodeId)) {
+          nodeStats.set(nodeId, {
+            timesReached: 0,
+            reachedInSuccesses: 0,
+            totalTimeToReach: 0,
+            totalLossesAtReach: 0,
+            enemyPresentCount: 0,
+          });
+        }
+
+        const stats = nodeStats.get(nodeId)!;
+        stats.timesReached++;
+
+        if (run.outcome.success) {
+          stats.reachedInSuccesses++;
+        }
+
+        // Check if enemy was present at this node
+        const engagementAtNode = run.eventLog.find(
+          e => e.type === 'engagement_start' && e.nodeId === nodeId
+        );
+        if (engagementAtNode) {
+          stats.enemyPresentCount++;
+        }
+      }
+    }
+  }
+
+  // Convert to results
+  const results: SuccessAggregation['nodePerformance'] = [];
+  for (const [nodeId, stats] of nodeStats) {
+    if (stats.timesReached < 3) continue; // Skip rarely visited nodes
+
+    results.push({
+      nodeId,
+      nodeName: nodeId, // Would need scenario context to get actual name
+      timesReached: stats.timesReached,
+      avgTimeToReach: stats.totalTimeToReach / stats.timesReached,
+      avgLossesAtNode: stats.totalLossesAtReach / stats.timesReached,
+      enemyPresentRate: (stats.enemyPresentCount / stats.timesReached) * 100,
+      successRateAfterReaching: (stats.reachedInSuccesses / stats.timesReached) * 100,
+    });
+  }
+
+  // Sort by success rate after reaching (descending)
+  return results.sort((a, b) => b.successRateAfterReaching - a.successRateAfterReaching);
+}
+
+/**
+ * Identify low-probability events that occurred more often in successes (luck factors)
+ */
+function calculateLuckFactors(
+  successfulRuns: SimulationRun[],
+  failedRuns: SimulationRun[]
+): SuccessAggregation['luckFactors'] {
+  const factors: SuccessAggregation['luckFactors'] = [];
+
+  // Enemy absence luck (low presence probability enemies that weren't there)
+  const enemyAbsenceInSuccesses = successfulRuns.filter(r => {
+    // Check if any expected enemy was absent (would need more data to fully implement)
+    const engagementCount = r.eventLog.filter(e => e.type === 'engagement_start').length;
+    return engagementCount === 0;
+  }).length;
+
+  const enemyAbsenceInFailures = failedRuns.filter(r => {
+    const engagementCount = r.eventLog.filter(e => e.type === 'engagement_start').length;
+    return engagementCount === 0;
+  }).length;
+
+  if (successfulRuns.length > 0 && failedRuns.length > 0) {
+    const successNoContact = (enemyAbsenceInSuccesses / successfulRuns.length) * 100;
+    const failureNoContact = (enemyAbsenceInFailures / failedRuns.length) * 100;
+
+    if (successNoContact > failureNoContact + 10) {
+      factors.push({
+        factor: 'no_enemy_contact',
+        description: 'No enemy contact encountered',
+        baseProbability: 0.3, // Estimate
+        occurrenceRateInSuccesses: successNoContact,
+        occurrenceRateInFailures: failureNoContact,
+        luckContribution: successNoContact - failureNoContact,
+      });
+    }
+  }
+
+  // Low friction luck
+  const lowFrictionInSuccesses = successfulRuns.filter(r =>
+    r.eventLog.filter(e => e.type === 'friction_event').length === 0
+  ).length;
+
+  const lowFrictionInFailures = failedRuns.filter(r =>
+    r.eventLog.filter(e => e.type === 'friction_event').length === 0
+  ).length;
+
+  if (successfulRuns.length > 0 && failedRuns.length > 0) {
+    const successNoFriction = (lowFrictionInSuccesses / successfulRuns.length) * 100;
+    const failureNoFriction = (lowFrictionInFailures / failedRuns.length) * 100;
+
+    if (successNoFriction > failureNoFriction + 5) {
+      factors.push({
+        factor: 'no_friction',
+        description: 'No friction events occurred',
+        baseProbability: 0.25,
+        occurrenceRateInSuccesses: successNoFriction,
+        occurrenceRateInFailures: failureNoFriction,
+        luckContribution: successNoFriction - failureNoFriction,
+      });
+    }
+  }
+
+  // Sort by luck contribution
+  return factors.sort((a, b) => b.luckContribution - a.luckContribution);
+}
+
+/**
+ * Generate insights about what drives success
+ */
+function generateSuccessInsights(
+  successRate: number,
+  avgCompletionTime: number,
+  completionTimeStdDev: number,
+  avgLossesOnSuccess: number,
+  correlations: SuccessCorrelation[],
+  luckFactors: SuccessAggregation['luckFactors']
+): string[] {
+  const insights: string[] = [];
+
+  // Time consistency insight
+  if (completionTimeStdDev < avgCompletionTime * 0.2) {
+    insights.push(`✅ Consistent execution: successful runs complete in ${avgCompletionTime.toFixed(1)}h ± ${completionTimeStdDev.toFixed(1)}h`);
+  } else {
+    insights.push(`⚠️ Variable execution: completion times range significantly (std dev: ${completionTimeStdDev.toFixed(1)}h)`);
+  }
+
+  // Casualty insight
+  if (avgLossesOnSuccess < 20) {
+    insights.push(`✅ Low-cost victories: average ${avgLossesOnSuccess.toFixed(0)}% losses when successful`);
+  } else if (avgLossesOnSuccess > 40) {
+    insights.push(`⚠️ Pyrrhic victories: even successes average ${avgLossesOnSuccess.toFixed(0)}% losses`);
+  }
+
+  // Key success factor insight
+  const strongCorrelations = correlations.filter(c => c.interpretation === 'STRONGLY_FAVORS_SUCCESS');
+  if (strongCorrelations.length > 0) {
+    const topFactor = strongCorrelations[0];
+    insights.push(`🎯 Key success factor: ${topFactor.factorDisplayName} (+${topFactor.correlationStrength.toFixed(0)}% correlation)`);
+  }
+
+  // Luck dependency insight
+  const highLuckFactors = luckFactors.filter(f => f.luckContribution > 20);
+  if (highLuckFactors.length > 0) {
+    const factorNames = highLuckFactors.map(f => f.description.toLowerCase()).join(', ');
+    insights.push(`🍀 Success often depends on: ${factorNames}`);
+  }
+
+  // Overall assessment
+  if (successRate >= 0.8 && avgLossesOnSuccess < 30) {
+    insights.push(`📊 Overall: Robust COA with high success rate and acceptable losses`);
+  } else if (successRate >= 0.5 && strongCorrelations.length > 0) {
+    insights.push(`📊 Overall: Viable COA but success depends heavily on ${strongCorrelations[0].factorDisplayName}`);
+  } else if (successRate < 0.5) {
+    insights.push(`📊 Overall: Success is uncertain - consider alternative approaches`);
+  }
+
+  return insights;
 }

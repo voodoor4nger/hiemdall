@@ -464,6 +464,9 @@ export interface SimulationRun {
     engagementCount: number;
     resupplyRequestCount: number;
   }>;
+
+  // Success analysis (captured when mission succeeds)
+  successAnalysis?: SuccessAnalysis;
 }
 
 export type FailureCauseType =
@@ -570,6 +573,9 @@ export interface AnalysisResults {
   nodeFailures: NodeFailureData[];
   edgeFailures: EdgeFailureData[];
   failureHeatmap: Record<string, number>; // nodeId -> failure rate (0-1)
+
+  // Success analysis (what made successful runs succeed)
+  successAggregation?: SuccessAggregation;
 }
 
 export interface NodeFailureData {
@@ -612,4 +618,129 @@ export interface SensitivityResult {
   successRateWhenFalse: number;
   impact: number; // Difference
   criticality: 'low' | 'medium' | 'high' | 'critical';
+}
+
+// ============================================================
+// SUCCESS ANALYSIS
+// ============================================================
+
+/**
+ * Detailed analysis of what conditions lead to mission success
+ * Captured for each successful simulation run
+ */
+export interface SuccessAnalysis {
+  // Route performance for this successful run
+  routesTaken: Array<{
+    unitId: string;
+    unitName: string;
+    route: string[];          // Actual path taken (node IDs)
+    routeDescription: string; // Human readable: "AA NORTH → HILL 220 → OBJ LION"
+    totalTime: number;
+    contactsAvoided: number;  // Enemies not present due to probability
+    contactsEngaged: number;
+  }>;
+
+  // Combat engagements during this run
+  combatEngagements: Array<{
+    nodeId: string;
+    nodeName: string;
+    enemyStrength: number;
+    friendlyLosses: number;   // Percentage lost in this engagement
+    enemyDestroyed: boolean;
+    duration: number;         // Hours
+    outcome: 'victory' | 'enemy_withdrew' | 'enemy_destroyed';
+  }>;
+
+  // Timing breakdown
+  timing: {
+    totalTime: number;
+    movementTime: number;
+    combatTime: number;
+    consolidationTime: number;
+    waitTime: number;         // Waiting for resupply, consolidation, etc.
+  };
+
+  // Resource usage at end of mission
+  resources: {
+    finalFuelLevel: number;   // Percentage remaining
+    finalAmmoLevel: number;   // Percentage remaining
+    resupplyEvents: number;
+  };
+
+  // Favorable conditions that occurred (things that went our way)
+  favorableConditions: Array<{
+    type: 'enemy_absent' | 'bridge_intact' | 'weather_clear' | 'asset_available' | 'low_friction';
+    description: string;
+    probability: number;      // Base probability of this happening
+  }>;
+}
+
+/**
+ * Aggregated success metrics across all successful runs
+ */
+export interface SuccessAggregation {
+  totalSuccesses: number;
+  successRate: number;
+
+  // Time distribution for successful runs
+  avgCompletionTime: number;
+  minCompletionTime: number;
+  maxCompletionTime: number;
+  completionTimeStdDev: number;
+
+  // Casualty distribution for successes only
+  avgLossesOnSuccess: number;
+  minLossesOnSuccess: number;
+  maxLossesOnSuccess: number;
+
+  // What conditions correlated with success?
+  successCorrelations: SuccessCorrelation[];
+
+  // Route performance across all runs
+  routeSuccessRates: Array<{
+    routeDescription: string;       // e.g., "AA NORTH → HILL 220 → OBJ LION"
+    routeKey: string;               // Simplified key for deduplication
+    timesUsed: number;
+    successesViaRoute: number;
+    failuresViaRoute: number;
+    successRate: number;
+    avgTimeWhenSuccessful: number;
+    avgLossesWhenSuccessful: number;
+  }>;
+
+  // Node performance (where things went well)
+  nodePerformance: Array<{
+    nodeId: string;
+    nodeName: string;
+    timesReached: number;
+    avgTimeToReach: number;
+    avgLossesAtNode: number;
+    enemyPresentRate: number;       // % of time enemy was actually there
+    successRateAfterReaching: number; // % of runs that succeeded after reaching this node
+  }>;
+
+  // Key success insights (auto-generated)
+  successInsights: string[];
+
+  // Luck factors - low probability events that appeared in successes
+  luckFactors: Array<{
+    factor: string;
+    description: string;
+    baseProbability: number;        // How likely was this to happen
+    occurrenceRateInSuccesses: number; // How often it occurred in successful runs
+    occurrenceRateInFailures: number;  // How often it occurred in failed runs
+    luckContribution: number;       // Difference (higher = more luck dependent)
+  }>;
+}
+
+/**
+ * Correlation between a factor and mission success
+ */
+export interface SuccessCorrelation {
+  factor: string;                   // e.g., "weather_clear", "bridge_xs_north_intact"
+  factorDisplayName: string;        // Human readable name
+  presenceInSuccesses: number;      // % of successes where this was true (0-100)
+  presenceInFailures: number;       // % of failures where this was true (0-100)
+  correlationStrength: number;      // Difference (positive = favors success)
+  interpretation: 'STRONGLY_FAVORS_SUCCESS' | 'favors_success' | 'neutral' | 'favors_failure' | 'STRONGLY_FAVORS_FAILURE';
 }

@@ -24,6 +24,29 @@ interface ExportData {
       blocked: number;
     };
   }>;
+  // Success analysis data
+  successAnalysis?: {
+    totalSuccesses: number;
+    avgCompletionTimeOnSuccess: number;
+    avgLossesOnSuccess: number;
+    successCorrelations: Array<{
+      factor: string;
+      factorDisplayName: string;
+      correlationStrength: number;
+      interpretation: string;
+    }>;
+    routeSuccessRates: Array<{
+      routeDescription: string;
+      successRate: number;
+      timesUsed: number;
+    }>;
+    successInsights: string[];
+    luckFactors: Array<{
+      factor: string;
+      frequency: number;
+      impactOnSuccess: number;
+    }>;
+  };
 }
 
 interface ExportOptions {
@@ -57,6 +80,12 @@ export async function exportCOASummarySlide(
   // Create failure modes slide
   const failureSlide = pptx.addSlide();
   addFailureModesSlide(failureSlide, data, options);
+
+  // Create success analysis slide if data is available
+  if (data.successAnalysis && data.successAnalysis.totalSuccesses > 0) {
+    const successSlide = pptx.addSlide();
+    addSuccessAnalysisSlide(successSlide, data, options);
+  }
 
   // Create sensitivities slide
   const sensitivitySlide = pptx.addSlide();
@@ -532,6 +561,170 @@ function addFailureLocationsSlide(
     border: { color: COLORS.border, pt: 0.5 },
     fill: { color: 'ffffff' },
   });
+}
+
+function addSuccessAnalysisSlide(
+  slide: pptxgen.Slide,
+  data: ExportData,
+  options: ExportOptions
+): void {
+  addClassificationBanner(slide, options.classification);
+
+  const yOffset = options.classification ? 0.5 : 0;
+
+  slide.addText(`${data.coaName} - Success Analysis`, {
+    x: 0.5,
+    y: 0.3 + yOffset,
+    w: 9,
+    h: 0.6,
+    fontSize: 24,
+    bold: true,
+    color: COLORS.primary,
+  });
+
+  if (!data.successAnalysis || data.successAnalysis.totalSuccesses === 0) {
+    slide.addText('No successful runs to analyze', {
+      x: 0.5,
+      y: 2.5 + yOffset,
+      w: 9,
+      h: 0.5,
+      fontSize: 14,
+      color: COLORS.lightText,
+      align: 'center',
+    });
+    return;
+  }
+
+  const sa = data.successAnalysis;
+
+  // Success metrics boxes
+  const metrics = [
+    {
+      label: 'Total Successes',
+      value: sa.totalSuccesses.toString(),
+      color: COLORS.success,
+    },
+    {
+      label: 'Success Rate',
+      value: `${(data.successRate * 100).toFixed(0)}%`,
+      color: data.successRate >= 0.7 ? COLORS.success : data.successRate >= 0.4 ? COLORS.warning : COLORS.danger,
+    },
+    {
+      label: 'Avg Time (Success)',
+      value: `${sa.avgCompletionTimeOnSuccess.toFixed(1)}h`,
+      color: COLORS.secondary,
+    },
+    {
+      label: 'Avg Losses (Success)',
+      value: `${sa.avgLossesOnSuccess.toFixed(0)}%`,
+      color: sa.avgLossesOnSuccess <= 15 ? COLORS.success : sa.avgLossesOnSuccess <= 30 ? COLORS.warning : COLORS.danger,
+    },
+  ];
+
+  metrics.forEach((metric, i) => {
+    const x = 0.5 + i * 2.4;
+
+    slide.addShape('rect', {
+      x,
+      y: 1.0 + yOffset,
+      w: 2.2,
+      h: 1.0,
+      fill: { color: COLORS.background },
+      line: { color: COLORS.border, width: 1 },
+    });
+
+    slide.addText(metric.value, {
+      x,
+      y: 1.05 + yOffset,
+      w: 2.2,
+      h: 0.55,
+      fontSize: 22,
+      bold: true,
+      color: metric.color,
+      align: 'center',
+    });
+
+    slide.addText(metric.label, {
+      x,
+      y: 1.6 + yOffset,
+      w: 2.2,
+      h: 0.35,
+      fontSize: 9,
+      color: COLORS.lightText,
+      align: 'center',
+    });
+  });
+
+  // Success correlations table
+  if (sa.successCorrelations && sa.successCorrelations.length > 0) {
+    slide.addText('Top Success Correlations', {
+      x: 0.5,
+      y: 2.2 + yOffset,
+      w: 5,
+      h: 0.4,
+      fontSize: 14,
+      bold: true,
+      color: COLORS.primary,
+    });
+
+    const correlationData: pptxgen.TableRow[] = [
+      [
+        { text: 'Factor', options: { bold: true, fill: { color: COLORS.success }, color: 'ffffff', fontSize: 9 } },
+        { text: 'Correlation', options: { bold: true, fill: { color: COLORS.success }, color: 'ffffff', fontSize: 9 } },
+        { text: 'Interpretation', options: { bold: true, fill: { color: COLORS.success }, color: 'ffffff', fontSize: 9 } },
+      ],
+    ];
+
+    sa.successCorrelations.slice(0, 5).forEach((corr) => {
+      const corrColor = corr.correlationStrength > 0.3 ? COLORS.success
+        : corr.correlationStrength > 0 ? '22c55e'
+        : corr.correlationStrength > -0.3 ? COLORS.warning
+        : COLORS.danger;
+
+      correlationData.push([
+        { text: corr.factorDisplayName, options: { color: COLORS.text, fontSize: 9 } },
+        { text: `${corr.correlationStrength > 0 ? '+' : ''}${(corr.correlationStrength * 100).toFixed(0)}%`, options: { color: corrColor, align: 'center', fontSize: 9 } },
+        { text: corr.interpretation.replace(/_/g, ' '), options: { color: COLORS.lightText, fontSize: 8 } },
+      ]);
+    });
+
+    slide.addTable(correlationData, {
+      x: 0.5,
+      y: 2.55 + yOffset,
+      w: 5,
+      colW: [2.2, 1.2, 1.6],
+      fontSize: 9,
+      border: { color: COLORS.border, pt: 0.5 },
+      fill: { color: 'ffffff' },
+    });
+  }
+
+  // Success insights
+  if (sa.successInsights && sa.successInsights.length > 0) {
+    slide.addText('Key Success Drivers', {
+      x: 5.7,
+      y: 2.2 + yOffset,
+      w: 4,
+      h: 0.4,
+      fontSize: 14,
+      bold: true,
+      color: COLORS.primary,
+    });
+
+    const insightsText = sa.successInsights
+      .slice(0, 4)
+      .map((insight) => ({ text: `• ${insight}\n`, options: { bullet: false } }));
+
+    slide.addText(insightsText, {
+      x: 5.7,
+      y: 2.55 + yOffset,
+      w: 4,
+      h: 2.2,
+      fontSize: 9,
+      color: COLORS.text,
+      valign: 'top',
+    });
+  }
 }
 
 function addRecommendationsSlide(
