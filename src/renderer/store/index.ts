@@ -133,6 +133,32 @@ const defaultEnvironmentConfig: EnvironmentConfig = {
       fireControlDegradation: 0.05,
     },
   },
+  droneThreats: {
+    enabled: false,
+    level: 'none',
+    fpv: {
+      attacksPerHour: 0,
+      hitProbability: 0,
+      damagePerHit: 0,
+    },
+    isr: {
+      coverage: 0,
+      detectionToFireTime: 2,
+      artilleryDamage: 0,
+    },
+    loiteringMunitions: {
+      attacksPerHour: 0,
+      accuracy: 0,
+      damagePerHit: 0,
+    },
+    countermeasures: {
+      shoradAvailable: false,
+      shoradCoverage: 0,
+      shoradEffectiveness: 0,
+      electronicJammers: false,
+      jammerEffectiveness: 0,
+    },
+  },
 };
 
 export const useScenarioStore = create<ScenarioState>()(

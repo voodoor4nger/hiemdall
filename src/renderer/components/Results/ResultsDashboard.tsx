@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useSimulationStore, useScenarioStore } from '../../store';
-import { BarChart3, TrendingUp, AlertTriangle, FileDown, MapPin, List, PieChart, Layers, Sparkles, Radio } from 'lucide-react';
+import { BarChart3, TrendingUp, AlertTriangle, FileDown, MapPin, List, PieChart, Layers, Sparkles, Radio, Crosshair } from 'lucide-react';
 import { SuccessRateChart, FailureModesChart, COAComparisonChart, SensitivityChart } from './charts';
 import { ResultsMapView } from './ResultsMapView';
 import { SuccessAnalysisPanel } from './SuccessAnalysisPanel';
@@ -192,6 +192,75 @@ export function ResultsDashboard() {
             statsByCoaId[coa.id].fireControlDegradations += run.ewTracking.fireControlDegradations || 0;
             statsByCoaId[coa.id].totalMovementDelay += run.ewTracking.totalMovementDelay || 0;
             statsByCoaId[coa.id].coordinationPenalties += run.ewTracking.coordinationPenalties || 0;
+            statsByCoaId[coa.id].totalRuns++;
+            break; // Only count for the first matching COA per run
+          }
+        }
+      }
+    }
+
+    return statsByCoaId;
+  }, [runs, coaResults]);
+
+  // Compute aggregated drone statistics per COA
+  const droneStatsByCoa = useMemo(() => {
+    const statsByCoaId: Record<string, {
+      totalRuns: number;
+      fpvAttacks: number;
+      fpvHits: number;
+      fpvDefeated: number;
+      fpvDamage: number;
+      loiteringAttacks: number;
+      loiteringHits: number;
+      loiteringDefeated: number;
+      loiteringDamage: number;
+      isrDetections: number;
+      artilleryStrikes: number;
+      artilleryDamage: number;
+      totalDroneAttrition: number;
+      unitsLostToDrones: number;
+    }> = {};
+
+    // Initialize stats for each COA
+    for (const { coa } of coaResults) {
+      if (coa) {
+        statsByCoaId[coa.id] = {
+          totalRuns: 0,
+          fpvAttacks: 0,
+          fpvHits: 0,
+          fpvDefeated: 0,
+          fpvDamage: 0,
+          loiteringAttacks: 0,
+          loiteringHits: 0,
+          loiteringDefeated: 0,
+          loiteringDamage: 0,
+          isrDetections: 0,
+          artilleryStrikes: 0,
+          artilleryDamage: 0,
+          totalDroneAttrition: 0,
+          unitsLostToDrones: 0,
+        };
+      }
+    }
+
+    // Aggregate drone tracking from runs
+    for (const run of runs) {
+      if (run.droneTracking) {
+        for (const { coa } of coaResults) {
+          if (coa && statsByCoaId[coa.id]) {
+            statsByCoaId[coa.id].fpvAttacks += run.droneTracking.fpvAttacks || 0;
+            statsByCoaId[coa.id].fpvHits += run.droneTracking.fpvHits || 0;
+            statsByCoaId[coa.id].fpvDefeated += run.droneTracking.fpvDefeated || 0;
+            statsByCoaId[coa.id].fpvDamage += run.droneTracking.fpvDamage || 0;
+            statsByCoaId[coa.id].loiteringAttacks += run.droneTracking.loiteringAttacks || 0;
+            statsByCoaId[coa.id].loiteringHits += run.droneTracking.loiteringHits || 0;
+            statsByCoaId[coa.id].loiteringDefeated += run.droneTracking.loiteringDefeated || 0;
+            statsByCoaId[coa.id].loiteringDamage += run.droneTracking.loiteringDamage || 0;
+            statsByCoaId[coa.id].isrDetections += run.droneTracking.isrDetections || 0;
+            statsByCoaId[coa.id].artilleryStrikes += run.droneTracking.artilleryStrikes || 0;
+            statsByCoaId[coa.id].artilleryDamage += run.droneTracking.artilleryDamage || 0;
+            statsByCoaId[coa.id].totalDroneAttrition += run.droneTracking.totalDroneAttrition || 0;
+            statsByCoaId[coa.id].unitsLostToDrones += run.droneTracking.unitsLostToDrones || 0;
             statsByCoaId[coa.id].totalRuns++;
             break; // Only count for the first matching COA per run
           }
@@ -548,6 +617,121 @@ export function ResultsDashboard() {
                     {(ewStatsByCoa[coa.id].fireControlDegradations / ewStatsByCoa[coa.id].totalRuns).toFixed(1)}
                   </div>
                   <div className="text-xs text-slate-500">Avg Fire Ctrl Degrades</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Drone Threat Impact */}
+          {coa && droneStatsByCoa[coa.id] && droneStatsByCoa[coa.id].totalRuns > 0 && (
+            <div className="bg-slate-700/50 rounded-lg p-4 mt-4">
+              <h4 className="text-sm font-medium text-slate-300 mb-3 flex items-center gap-2">
+                <Crosshair size={16} className="text-orange-400" />
+                Drone Threat Impact
+              </h4>
+
+              {/* FPV Drones */}
+              <div className="mb-3">
+                <h5 className="text-xs text-slate-400 mb-2">FPV Kamikaze Drones</h5>
+                <div className="grid grid-cols-4 gap-3">
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-orange-400">
+                      {(droneStatsByCoa[coa.id].fpvAttacks / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Attacks/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-red-400">
+                      {(droneStatsByCoa[coa.id].fpvHits / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Hits/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-green-400">
+                      {(droneStatsByCoa[coa.id].fpvDefeated / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Defeated/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-red-500">
+                      {(droneStatsByCoa[coa.id].fpvDamage / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}%
+                    </div>
+                    <div className="text-xs text-slate-500">Avg Damage</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Loitering Munitions */}
+              <div className="mb-3 pt-3 border-t border-slate-600">
+                <h5 className="text-xs text-slate-400 mb-2">Loitering Munitions</h5>
+                <div className="grid grid-cols-4 gap-3">
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-orange-400">
+                      {(droneStatsByCoa[coa.id].loiteringAttacks / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Attacks/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-red-400">
+                      {(droneStatsByCoa[coa.id].loiteringHits / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Hits/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-green-400">
+                      {(droneStatsByCoa[coa.id].loiteringDefeated / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Defeated/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-red-500">
+                      {(droneStatsByCoa[coa.id].loiteringDamage / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}%
+                    </div>
+                    <div className="text-xs text-slate-500">Avg Damage</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* ISR Drones */}
+              <div className="mb-3 pt-3 border-t border-slate-600">
+                <h5 className="text-xs text-slate-400 mb-2">ISR Drone Effects</h5>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-yellow-400">
+                      {(droneStatsByCoa[coa.id].isrDetections / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Detections/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-orange-400">
+                      {(droneStatsByCoa[coa.id].artilleryStrikes / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}
+                    </div>
+                    <div className="text-xs text-slate-500">Arty Strikes/Run</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-lg font-bold text-red-500">
+                      {(droneStatsByCoa[coa.id].artilleryDamage / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}%
+                    </div>
+                    <div className="text-xs text-slate-500">Avg Arty Damage</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Summary */}
+              <div className="pt-3 border-t border-slate-600">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="text-center">
+                    <div className="text-xl font-bold text-red-400">
+                      {(droneStatsByCoa[coa.id].totalDroneAttrition / droneStatsByCoa[coa.id].totalRuns).toFixed(1)}%
+                    </div>
+                    <div className="text-xs text-slate-500">Avg Total Drone Attrition</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="text-xl font-bold text-red-500">
+                      {(droneStatsByCoa[coa.id].unitsLostToDrones / droneStatsByCoa[coa.id].totalRuns).toFixed(2)}
+                    </div>
+                    <div className="text-xs text-slate-500">Units Lost to Drones/Run</div>
+                  </div>
                 </div>
               </div>
             </div>

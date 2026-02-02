@@ -945,6 +945,33 @@ const DEMO_ENVIRONMENT: EnvironmentConfig = {
       fireControlDegradation: 0.20, // 20% reduction in fire support accuracy
     },
   },
+  // Drone threats - moderate level for contested scenario
+  droneThreats: {
+    enabled: true,
+    level: 'moderate',
+    fpv: {
+      attacksPerHour: 0.3,
+      hitProbability: 0.4,
+      damagePerHit: 0.08,
+    },
+    isr: {
+      coverage: 0.4,
+      detectionToFireTime: 1.0,
+      artilleryDamage: 0.12,
+    },
+    loiteringMunitions: {
+      attacksPerHour: 0.1,
+      accuracy: 0.6,
+      damagePerHit: 0.10,
+    },
+    countermeasures: {
+      shoradAvailable: true,
+      shoradCoverage: 0.3,
+      shoradEffectiveness: 0.4,
+      electronicJammers: true,
+      jammerEffectiveness: 0.2,
+    },
+  },
 };
 
 // ============================================================================

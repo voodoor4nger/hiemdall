@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useScenarioStore } from '../../store';
 import { OPFOR_TEMPLATES, getOPFORTemplate, OPFORTemplate } from '../../../data/opforTemplates';
-import { EnemyUnit, EnemyBehavior, EnemyPosture, Echelon, EnvironmentConfig, EW_PRESETS, EWEnvironment, DEFAULT_EW_CONFIG } from '../../../shared/types';
+import { EnemyUnit, EnemyBehavior, EnemyPosture, Echelon, EnvironmentConfig, EW_PRESETS, EWEnvironment, DEFAULT_EW_CONFIG, DroneThreatLevel, DRONE_THREAT_PRESETS, DEFAULT_DRONE_THREAT_CONFIG } from '../../../shared/types';
 import { Users, Plus, Trash2, ChevronDown, ChevronRight, Target, Shield, AlertTriangle, Info } from 'lucide-react';
 import { HostileUnitSymbol } from '../symbols/MilSymbol';
 
@@ -86,6 +86,15 @@ const EW_LEVEL_OPTIONS: { value: EWEnvironment; label: string; description: stri
   { value: 'permissive', label: 'Permissive', description: 'Minimal enemy EW capability, near-peer threat unlikely' },
   { value: 'contested', label: 'Contested', description: 'Enemy EW present, degraded comms/navigation expected' },
   { value: 'denied', label: 'Denied', description: 'Heavy enemy EW, severe degradation of electronic systems' },
+];
+
+// Drone threat level labels and descriptions
+const DRONE_LEVEL_OPTIONS: { value: DroneThreatLevel; label: string; description: string }[] = [
+  { value: 'none', label: 'None', description: 'No drone threat - conventional environment' },
+  { value: 'low', label: 'Low', description: 'Occasional drone activity, limited ISR' },
+  { value: 'moderate', label: 'Moderate', description: 'Regular drone attacks, persistent ISR' },
+  { value: 'high', label: 'High', description: 'Frequent FPV/loitering attacks, high ISR coverage' },
+  { value: 'extreme', label: 'Extreme', description: 'Ukraine 2024 levels - constant drone warfare' },
 ];
 
 const ECHELON_OPTIONS: { value: Echelon; label: string }[] = [
@@ -178,6 +187,9 @@ export function EnemyPanel() {
 
   // Ensure electronicWarfare config exists (for scenarios created before EW feature)
   const ewConfig = environmentConfig.electronicWarfare || DEFAULT_EW_CONFIG;
+
+  // Ensure droneThreats config exists (for scenarios created before drone feature)
+  const droneConfig = environmentConfig.droneThreats || DEFAULT_DRONE_THREAT_CONFIG;
 
   const handleAddEnemy = () => {
     if (!selectedTemplateId || !selectedNodeId) return;
@@ -1080,6 +1092,430 @@ export function EnemyPanel() {
                 <p className="text-xs text-slate-600">Reduced artillery/CAS accuracy</p>
               </div>
             </div>
+          </div>
+
+          {/* Drone Threats */}
+          <div className="border border-slate-700 rounded-lg p-4">
+            <h4 className="text-sm font-semibold text-slate-300 mb-3">
+              Drone Threat Environment
+            </h4>
+            <p className="text-xs text-slate-500 mb-3">
+              Model enemy UAS effects: FPV kamikazes, ISR drones, and loitering munitions.
+            </p>
+
+            {/* Enable Toggle */}
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <span className="text-sm text-slate-300">Enable Drone Threats</span>
+                <p className="text-xs text-slate-500">
+                  Simulate modern drone warfare attrition
+                </p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={droneConfig.enabled}
+                  onChange={(e) =>
+                    updateEnvironment({
+                      droneThreats: {
+                        ...droneConfig,
+                        enabled: e.target.checked,
+                      },
+                    })
+                  }
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+              </label>
+            </div>
+
+            {droneConfig.enabled && (
+              <>
+                {/* Threat Level Selector */}
+                <div className="mb-4">
+                  <label className="block text-xs text-slate-400 mb-2">Threat Level</label>
+                  <div className="flex flex-wrap gap-2">
+                    {DRONE_LEVEL_OPTIONS.filter(opt => opt.value !== 'none').map((option) => (
+                      <button
+                        key={option.value}
+                        onClick={() => updateEnvironment({
+                          droneThreats: {
+                            ...droneConfig,
+                            level: option.value,
+                            fpv: DRONE_THREAT_PRESETS[option.value].fpv,
+                            isr: DRONE_THREAT_PRESETS[option.value].isr,
+                            loiteringMunitions: DRONE_THREAT_PRESETS[option.value].loiteringMunitions,
+                          }
+                        })}
+                        className={`px-3 py-1.5 text-xs rounded transition-colors ${
+                          droneConfig.level === option.value
+                            ? 'bg-orange-600 text-white'
+                            : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
+                        }`}
+                        title={option.description}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {DRONE_LEVEL_OPTIONS.find(o => o.value === droneConfig.level)?.description}
+                  </p>
+                </div>
+
+                {/* FPV Kamikaze Drones */}
+                <div className="space-y-3 border-t border-slate-700 pt-3 mb-4">
+                  <h5 className="text-xs font-semibold text-slate-400">FPV Kamikaze Drones</h5>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Attacks per hour: {droneConfig.fpv.attacksPerHour.toFixed(2)}
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="200"
+                      value={droneConfig.fpv.attacksPerHour * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          fpv: {
+                            ...droneConfig.fpv,
+                            attacksPerHour: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Hit probability: {(droneConfig.fpv.hitProbability * 100).toFixed(0)}%
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={droneConfig.fpv.hitProbability * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          fpv: {
+                            ...droneConfig.fpv,
+                            hitProbability: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Damage per hit: {(droneConfig.fpv.damagePerHit * 100).toFixed(0)}%
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="30"
+                      value={droneConfig.fpv.damagePerHit * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          fpv: {
+                            ...droneConfig.fpv,
+                            damagePerHit: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-slate-600">Unit strength loss per successful attack</p>
+                  </div>
+                </div>
+
+                {/* ISR Drones */}
+                <div className="space-y-3 border-t border-slate-700 pt-3 mb-4">
+                  <h5 className="text-xs font-semibold text-slate-400">ISR Drones (Enemy Surveillance)</h5>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Area coverage: {(droneConfig.isr.coverage * 100).toFixed(0)}%
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={droneConfig.isr.coverage * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          isr: {
+                            ...droneConfig.isr,
+                            coverage: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-slate-600">Chance of detection per time step</p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Detection to fire: {droneConfig.isr.detectionToFireTime.toFixed(1)}h
+                    </label>
+                    <input
+                      type="range"
+                      min="10"
+                      max="200"
+                      value={droneConfig.isr.detectionToFireTime * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          isr: {
+                            ...droneConfig.isr,
+                            detectionToFireTime: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-slate-600">Time from detection to artillery fire</p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Artillery damage: {(droneConfig.isr.artilleryDamage * 100).toFixed(0)}%
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="30"
+                      value={droneConfig.isr.artilleryDamage * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          isr: {
+                            ...droneConfig.isr,
+                            artilleryDamage: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-slate-600">Damage from ISR-directed artillery</p>
+                  </div>
+                </div>
+
+                {/* Loitering Munitions */}
+                <div className="space-y-3 border-t border-slate-700 pt-3 mb-4">
+                  <h5 className="text-xs font-semibold text-slate-400">Loitering Munitions (Lancet-type)</h5>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Attacks per hour: {droneConfig.loiteringMunitions.attacksPerHour.toFixed(2)}
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={droneConfig.loiteringMunitions.attacksPerHour * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          loiteringMunitions: {
+                            ...droneConfig.loiteringMunitions,
+                            attacksPerHour: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Accuracy: {(droneConfig.loiteringMunitions.accuracy * 100).toFixed(0)}%
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={droneConfig.loiteringMunitions.accuracy * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          loiteringMunitions: {
+                            ...droneConfig.loiteringMunitions,
+                            accuracy: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Damage per hit: {(droneConfig.loiteringMunitions.damagePerHit * 100).toFixed(0)}%
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="30"
+                      value={droneConfig.loiteringMunitions.damagePerHit * 100}
+                      onChange={(e) => updateEnvironment({
+                        droneThreats: {
+                          ...droneConfig,
+                          loiteringMunitions: {
+                            ...droneConfig.loiteringMunitions,
+                            damagePerHit: parseInt(e.target.value) / 100,
+                          }
+                        }
+                      })}
+                      className="w-full"
+                    />
+                    <p className="text-xs text-slate-600">Targets high-value assets (artillery, logistics)</p>
+                  </div>
+                </div>
+
+                {/* Countermeasures */}
+                <div className="space-y-3 border-t border-slate-700 pt-3">
+                  <h5 className="text-xs font-semibold text-slate-400">Friendly Countermeasures</h5>
+
+                  {/* SHORAD */}
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-sm text-slate-300">SHORAD Available</span>
+                      <p className="text-xs text-slate-500">Mobile short-range air defense</p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={droneConfig.countermeasures.shoradAvailable}
+                        onChange={(e) =>
+                          updateEnvironment({
+                            droneThreats: {
+                              ...droneConfig,
+                              countermeasures: {
+                                ...droneConfig.countermeasures,
+                                shoradAvailable: e.target.checked,
+                              },
+                            },
+                          })
+                        }
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-green-600"></div>
+                    </label>
+                  </div>
+
+                  {droneConfig.countermeasures.shoradAvailable && (
+                    <div className="pl-4 space-y-3">
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Coverage: {(droneConfig.countermeasures.shoradCoverage * 100).toFixed(0)}%
+                        </label>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={droneConfig.countermeasures.shoradCoverage * 100}
+                          onChange={(e) => updateEnvironment({
+                            droneThreats: {
+                              ...droneConfig,
+                              countermeasures: {
+                                ...droneConfig.countermeasures,
+                                shoradCoverage: parseInt(e.target.value) / 100,
+                              }
+                            }
+                          })}
+                          className="w-full"
+                        />
+                        <p className="text-xs text-slate-600">Percent of force under SHORAD protection</p>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          Effectiveness: {(droneConfig.countermeasures.shoradEffectiveness * 100).toFixed(0)}%
+                        </label>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={droneConfig.countermeasures.shoradEffectiveness * 100}
+                          onChange={(e) => updateEnvironment({
+                            droneThreats: {
+                              ...droneConfig,
+                              countermeasures: {
+                                ...droneConfig.countermeasures,
+                                shoradEffectiveness: parseInt(e.target.value) / 100,
+                              }
+                            }
+                          })}
+                          className="w-full"
+                        />
+                        <p className="text-xs text-slate-600">Chance to defeat incoming drone</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Electronic Jammers */}
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-sm text-slate-300">Electronic Jammers</span>
+                      <p className="text-xs text-slate-500">Counter-UAS jamming systems</p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={droneConfig.countermeasures.electronicJammers}
+                        onChange={(e) =>
+                          updateEnvironment({
+                            droneThreats: {
+                              ...droneConfig,
+                              countermeasures: {
+                                ...droneConfig.countermeasures,
+                                electronicJammers: e.target.checked,
+                              },
+                            },
+                          })
+                        }
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-green-600"></div>
+                    </label>
+                  </div>
+
+                  {droneConfig.countermeasures.electronicJammers && (
+                    <div className="pl-4">
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Jammer effectiveness: {(droneConfig.countermeasures.jammerEffectiveness * 100).toFixed(0)}%
+                      </label>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={droneConfig.countermeasures.jammerEffectiveness * 100}
+                        onChange={(e) => updateEnvironment({
+                          droneThreats: {
+                            ...droneConfig,
+                            countermeasures: {
+                              ...droneConfig.countermeasures,
+                              jammerEffectiveness: parseInt(e.target.value) / 100,
+                            }
+                          }
+                        })}
+                        className="w-full"
+                      />
+                      <p className="text-xs text-slate-600">Reduces drone accuracy</p>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           {/* TC 7-100 Reference */}

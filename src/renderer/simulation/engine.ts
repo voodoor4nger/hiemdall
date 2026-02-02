@@ -24,6 +24,9 @@ import {
   EWConfig,
   EWTrackingData,
   DEFAULT_EW_CONFIG,
+  DroneThreatConfig,
+  DroneTrackingData,
+  DEFAULT_DRONE_THREAT_CONFIG,
 } from '../../shared/types';
 import { getUnitTemplate } from '../../data/unitTemplates';
 import { getOPFORTemplate, calculateOPFORCombatPower } from '../../data/opforTemplates';
@@ -139,6 +142,12 @@ interface SimulationState {
   // Units affected by EW this time step (to prevent double-processing)
   unitsAffectedByCommsJamming: Set<string>;
   unitsAffectedByGpsJamming: Set<string>;
+
+  // Drone threat tracking
+  droneTracking: DroneTrackingData;
+
+  // Per-unit drone attrition tracking
+  unitDroneAttrition: Map<string, number>;
 }
 
 interface UnitState {
@@ -292,6 +301,7 @@ export class SimulationEngine {
       unitTimeTracking,
       successAnalysis,
       ewTracking: this.state.ewTracking,
+      droneTracking: this.state.droneTracking,
     };
   }
 
@@ -326,6 +336,23 @@ export class SimulationEngine {
       },
       unitsAffectedByCommsJamming: new Set(),
       unitsAffectedByGpsJamming: new Set(),
+      // Drone tracking
+      droneTracking: {
+        fpvAttacks: 0,
+        fpvHits: 0,
+        fpvDefeated: 0,
+        fpvDamage: 0,
+        loiteringAttacks: 0,
+        loiteringHits: 0,
+        loiteringDefeated: 0,
+        loiteringDamage: 0,
+        isrDetections: 0,
+        artilleryStrikes: 0,
+        artilleryDamage: 0,
+        totalDroneAttrition: 0,
+        unitsLostToDrones: 0,
+      },
+      unitDroneAttrition: new Map(),
     };
 
     // Initialize node control
@@ -467,6 +494,9 @@ export class SimulationEngine {
 
     // Electronic Warfare effects
     this.processEWEffects();
+
+    // Drone threat effects (FPV, ISR, loitering munitions)
+    this.processDroneThreats();
 
     // Process emergency resupply arrivals
     this.processEmergencyResupply();
@@ -778,6 +808,336 @@ export class SimulationEngine {
     }
 
     return modifier;
+  }
+
+  // ============================================================
+  // DRONE THREAT PROCESSING
+  // ============================================================
+
+  /**
+   * Get the drone threat configuration for the current scenario
+   */
+  private getDroneConfig(): DroneThreatConfig {
+    return this.scenario.environmentConfig.droneThreats || DEFAULT_DRONE_THREAT_CONFIG;
+  }
+
+  /**
+   * Process drone threat effects each time step
+   * FPV attacks during movement, ISR detection, loitering munitions
+   */
+  private processDroneThreats(): void {
+    const droneConfig = this.getDroneConfig();
+    if (!droneConfig.enabled) return;
+
+    // Process each active friendly unit
+    for (const [unitId, unit] of this.state.friendlyUnits) {
+      if (unit.status === 'destroyed' || unit.status === 'combat_ineffective') continue;
+
+      // FPV drone attacks during movement
+      if (unit.status === 'moving') {
+        this.processFPVAttacks(unit, droneConfig);
+      }
+
+      // ISR drone detection (any unit can be detected)
+      this.processISRDetection(unit, droneConfig);
+
+      // Check if unit is now combat ineffective due to drone attrition
+      // (unit can't be 'combat_ineffective' here since we continued past those earlier)
+      if (unit.strength <= 30 && (this.state.unitDroneAttrition.get(unitId) || 0) > 0.15) {
+        unit.status = 'combat_ineffective';
+        this.state.droneTracking.unitsLostToDrones++;
+        this.recordFailureLocation(unit, 'drone_attrition');
+        this.logEvent(
+          'unit_destroyed',
+          `${unit.name} rendered combat ineffective due to drone attrition`,
+          [unitId],
+          unit.currentNodeId
+        );
+      }
+    }
+
+    // Process loitering munitions (target high-value assets)
+    this.processLoiteringMunitions(droneConfig);
+  }
+
+  /**
+   * Process FPV kamikaze drone attacks during movement
+   */
+  private processFPVAttacks(unit: UnitState, droneConfig: DroneThreatConfig): void {
+    const { fpv, countermeasures } = droneConfig;
+    if (fpv.attacksPerHour === 0) return;
+
+    // Get terrain modifier from current edge
+    const edge = unit.currentEdgeId ? this.edges.get(unit.currentEdgeId) : null;
+    const terrainModifier = this.getDroneTerrainModifier(edge);
+
+    // Get unit type vulnerability
+    const friendlyUnit = (this.scenario.friendlyUnits || []).find(u => u.id === unit.id);
+    const template = friendlyUnit ? getUnitTemplate(friendlyUnit.templateId) : null;
+    const typeVulnerability = this.getUnitDroneVulnerability(template?.type || 'mechanized_infantry');
+
+    // Calculate expected attacks this time step
+    const expectedAttacks = fpv.attacksPerHour * this.config.timeStepHours * terrainModifier * typeVulnerability;
+
+    // Use Poisson-like distribution (simplified)
+    const actualAttacks = this.poissonRandom(expectedAttacks);
+
+    for (let i = 0; i < actualAttacks; i++) {
+      this.state.droneTracking.fpvAttacks++;
+
+      // Check if defeated by countermeasures
+      if (this.isDroneDefeated(countermeasures)) {
+        this.state.droneTracking.fpvDefeated++;
+        this.logEvent(
+          'drone_attack_defeated',
+          `FPV drone attack on ${unit.name} defeated by countermeasures`,
+          [unit.id],
+          unit.currentNodeId
+        );
+        continue;
+      }
+
+      // Check if attack hits
+      const hit = this.rng.nextBool(fpv.hitProbability);
+
+      if (hit) {
+        const damage = fpv.damagePerHit * (0.8 + this.rng.next() * 0.4); // 80-120% variance
+        const damagePercent = damage * 100;
+        unit.strength = Math.max(0, unit.strength - damagePercent);
+
+        // Track attrition
+        const currentAttrition = this.state.unitDroneAttrition.get(unit.id) || 0;
+        this.state.unitDroneAttrition.set(unit.id, currentAttrition + damage);
+        this.state.droneTracking.fpvHits++;
+        this.state.droneTracking.fpvDamage += damage;
+        this.state.droneTracking.totalDroneAttrition += damage;
+
+        this.logEvent(
+          'drone_attack_fpv',
+          `${unit.name} hit by FPV drone: -${damagePercent.toFixed(0)}% strength`,
+          [unit.id],
+          unit.currentNodeId
+        );
+      } else {
+        this.logEvent(
+          'drone_attack_fpv',
+          `FPV attack on ${unit.name} - miss`,
+          [unit.id],
+          unit.currentNodeId
+        );
+      }
+    }
+  }
+
+  /**
+   * Process ISR drone detection and resulting artillery strikes
+   */
+  private processISRDetection(unit: UnitState, droneConfig: DroneThreatConfig): void {
+    const { isr } = droneConfig;
+    if (isr.coverage === 0 || isr.artilleryDamage === 0) return;
+
+    // Only check periodically (not every time step)
+    if (this.rng.next() > isr.coverage * this.config.timeStepHours) return;
+
+    // Unit detected by ISR
+    this.state.droneTracking.isrDetections++;
+    this.logEvent(
+      'drone_detection_isr',
+      `${unit.name} detected by enemy ISR drone`,
+      [unit.id],
+      unit.currentNodeId
+    );
+
+    // Schedule artillery strike (happens immediately for simplicity)
+    // In a more complex model, this would be delayed
+    if (isr.detectionToFireTime <= this.config.timeStepHours) {
+      // Artillery strike occurs this time step
+      const damage = isr.artilleryDamage * (0.7 + this.rng.next() * 0.6); // 70-130% variance
+      const damagePercent = damage * 100;
+      unit.strength = Math.max(0, unit.strength - damagePercent);
+
+      // Track attrition
+      const currentAttrition = this.state.unitDroneAttrition.get(unit.id) || 0;
+      this.state.unitDroneAttrition.set(unit.id, currentAttrition + damage);
+      this.state.droneTracking.artilleryStrikes++;
+      this.state.droneTracking.artilleryDamage += damage;
+      this.state.droneTracking.totalDroneAttrition += damage;
+
+      this.logEvent(
+        'drone_artillery_strike',
+        `ISR-directed artillery strike on ${unit.name}: -${damagePercent.toFixed(0)}% strength`,
+        [unit.id],
+        unit.currentNodeId
+      );
+    }
+  }
+
+  /**
+   * Process loitering munition attacks on high-value targets
+   */
+  private processLoiteringMunitions(droneConfig: DroneThreatConfig): void {
+    const { loiteringMunitions: lm, countermeasures } = droneConfig;
+    if (lm.attacksPerHour === 0) return;
+
+    const expectedAttacks = lm.attacksPerHour * this.config.timeStepHours;
+    const actualAttacks = this.poissonRandom(expectedAttacks);
+
+    for (let i = 0; i < actualAttacks; i++) {
+      this.state.droneTracking.loiteringAttacks++;
+
+      // Select target (prefer higher-value units like armor and command)
+      const target = this.selectLoiteringMunitionTarget();
+      if (!target) continue;
+
+      // Check if defeated by countermeasures
+      if (this.isDroneDefeated(countermeasures)) {
+        this.state.droneTracking.loiteringDefeated++;
+        this.logEvent(
+          'drone_attack_defeated',
+          `Loitering munition attack on ${target.name} defeated by countermeasures`,
+          [target.id],
+          target.currentNodeId
+        );
+        continue;
+      }
+
+      // Check if attack hits
+      const hit = this.rng.nextBool(lm.accuracy);
+
+      if (hit) {
+        const damage = lm.damagePerHit * (0.8 + this.rng.next() * 0.4);
+        const damagePercent = damage * 100;
+        target.strength = Math.max(0, target.strength - damagePercent);
+
+        // Track attrition
+        const currentAttrition = this.state.unitDroneAttrition.get(target.id) || 0;
+        this.state.unitDroneAttrition.set(target.id, currentAttrition + damage);
+        this.state.droneTracking.loiteringHits++;
+        this.state.droneTracking.loiteringDamage += damage;
+        this.state.droneTracking.totalDroneAttrition += damage;
+
+        this.logEvent(
+          'drone_attack_loitering',
+          `Loitering munition struck ${target.name}: -${damagePercent.toFixed(0)}% strength`,
+          [target.id],
+          target.currentNodeId
+        );
+      }
+    }
+  }
+
+  /**
+   * Get terrain modifier for drone attacks (concealment)
+   */
+  private getDroneTerrainModifier(edge: BattlefieldEdge | null | undefined): number {
+    if (!edge) return 1.0;
+
+    // Route type affects drone vulnerability
+    const routeModifiers: Record<string, number> = {
+      highway: 1.3,         // Very exposed
+      improved_road: 1.1,   // Exposed
+      unimproved_road: 1.0, // Normal
+      trail: 0.8,           // Some concealment
+      cross_country: 0.7,   // More concealment
+    };
+
+    return routeModifiers[edge.routeType] || 1.0;
+  }
+
+  /**
+   * Get unit type vulnerability to drone attacks
+   */
+  private getUnitDroneVulnerability(unitType: string): number {
+    const vulnerabilities: Record<string, number> = {
+      armor: 1.2,              // High-value target
+      mechanized_infantry: 1.0,
+      infantry: 0.7,           // Harder to target
+      cavalry: 0.9,
+      artillery: 1.3,          // High-value target
+      engineer: 0.9,
+      support: 1.1,            // Logistics are valuable targets
+    };
+
+    return vulnerabilities[unitType] || 1.0;
+  }
+
+  /**
+   * Check if drone attack is defeated by countermeasures
+   */
+  private isDroneDefeated(countermeasures: DroneThreatConfig['countermeasures']): boolean {
+    let defeatChance = 0;
+
+    // SHORAD
+    if (countermeasures.shoradAvailable) {
+      const inCoverage = this.rng.nextBool(countermeasures.shoradCoverage);
+      if (inCoverage) {
+        defeatChance += countermeasures.shoradEffectiveness;
+      }
+    }
+
+    // Electronic jammers
+    if (countermeasures.electronicJammers) {
+      defeatChance += countermeasures.jammerEffectiveness * 0.3;
+    }
+
+    return this.rng.nextBool(defeatChance);
+  }
+
+  /**
+   * Select a target for loitering munitions (prefers high-value targets)
+   */
+  private selectLoiteringMunitionTarget(): UnitState | null {
+    const activeUnits = Array.from(this.state.friendlyUnits.values()).filter(
+      u => u.status !== 'destroyed' && u.status !== 'combat_ineffective'
+    );
+
+    if (activeUnits.length === 0) return null;
+
+    // Weight units by type (higher weight = more likely to be targeted)
+    const weights: { unit: UnitState; weight: number }[] = activeUnits.map(unit => {
+      const friendlyUnit = (this.scenario.friendlyUnits || []).find(u => u.id === unit.id);
+      const template = friendlyUnit ? getUnitTemplate(friendlyUnit.templateId) : null;
+
+      let weight = 1.0;
+      if (template) {
+        // Prioritize high-value targets
+        if (template.type === 'artillery') weight = 2.0;
+        else if (template.type === 'armor') weight = 1.5;
+        else if (template.type === 'logistics') weight = 1.3;
+        else if (template.type === 'engineer') weight = 1.2;
+      }
+
+      // Role-based weighting (main effort is more valuable)
+      if (unit.role === 'main_effort') weight *= 1.3;
+
+      return { unit, weight };
+    });
+
+    return this.rng.pickWeighted(weights.map(w => ({ value: w.unit, weight: w.weight })));
+  }
+
+  /**
+   * Simplified Poisson random number generator
+   */
+  private poissonRandom(lambda: number): number {
+    if (lambda <= 0) return 0;
+    if (lambda > 30) {
+      // For large lambda, approximate with normal distribution
+      const stdDev = Math.sqrt(lambda);
+      return Math.max(0, Math.round(lambda + stdDev * (this.rng.next() * 2 - 1)));
+    }
+
+    // Standard Poisson algorithm for small lambda
+    const L = Math.exp(-lambda);
+    let k = 0;
+    let p = 1;
+
+    do {
+      k++;
+      p *= this.rng.next();
+    } while (p > L);
+
+    return k - 1;
   }
 
   private processFriendlyUnits(): void {
