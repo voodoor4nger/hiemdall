@@ -362,7 +362,162 @@ export interface EnvironmentConfig {
   weather: WeatherConfig;
   assetAvailability: AssetAvailability;
   frictionEvents: FrictionEventConfig;
+  electronicWarfare: EWConfig;
+  droneThreats: DroneThreatConfig;
 }
+
+// ============================================================
+// ELECTRONIC WARFARE
+// ============================================================
+
+export type EWEnvironment = 'permissive' | 'contested' | 'denied';
+
+export interface EWConfig {
+  level: EWEnvironment;
+
+  // Specific effects (probability of degradation per time step)
+  effects: EWEffects;
+}
+
+export interface EWEffects {
+  commsJamming: number;          // 0-1, chance comms fail per time step
+  gpsJamming: number;            // 0-1, chance of nav error per time step
+  radarDegradation: number;      // 0-1, reduction in ISR effectiveness
+  droneVulnerability: number;    // 0-1, chance friendly drone lost
+  fireControlDegradation: number; // 0-1, reduction in fire support accuracy
+}
+
+// EW Presets for each environment level
+export const EW_PRESETS: Record<EWEnvironment, EWEffects> = {
+  permissive: {
+    commsJamming: 0.02,
+    gpsJamming: 0.01,
+    radarDegradation: 0.05,
+    droneVulnerability: 0.05,
+    fireControlDegradation: 0.05,
+  },
+  contested: {
+    commsJamming: 0.15,
+    gpsJamming: 0.10,
+    radarDegradation: 0.25,
+    droneVulnerability: 0.30,
+    fireControlDegradation: 0.20,
+  },
+  denied: {
+    commsJamming: 0.40,
+    gpsJamming: 0.35,
+    radarDegradation: 0.60,
+    droneVulnerability: 0.70,
+    fireControlDegradation: 0.50,
+  },
+};
+
+// Default EW config (permissive environment)
+export const DEFAULT_EW_CONFIG: EWConfig = {
+  level: 'permissive',
+  effects: EW_PRESETS.permissive,
+};
+
+// ============================================================
+// DRONE THREATS (FPV, ISR, Loitering Munitions)
+// ============================================================
+
+export type DroneThreatLevel = 'none' | 'low' | 'moderate' | 'high' | 'extreme';
+
+export interface DroneThreatConfig {
+  enabled: boolean;
+  level: DroneThreatLevel;
+
+  // FPV Kamikaze Drones
+  fpv: FPVDroneConfig;
+
+  // ISR Drones (enemy surveillance)
+  isr: ISRDroneConfig;
+
+  // Loitering Munitions (Lancet, Switchblade-type)
+  loiteringMunitions: LoiteringMunitionConfig;
+
+  // Countermeasures
+  countermeasures: CountermeasuresConfig;
+}
+
+export interface FPVDroneConfig {
+  attacksPerHour: number;        // Average attacks per hour of movement
+  hitProbability: number;        // 0-1, chance attack succeeds
+  damagePerHit: number;          // 0-1, strength loss per successful attack
+}
+
+export interface ISRDroneConfig {
+  coverage: number;              // 0-1, how much of AO is under surveillance
+  detectionToFireTime: number;   // Hours from detection to artillery strike
+  artilleryDamage: number;       // 0-1, damage from ISR-directed artillery
+}
+
+export interface LoiteringMunitionConfig {
+  attacksPerHour: number;        // Average attacks per hour
+  accuracy: number;              // 0-1, hit probability
+  damagePerHit: number;          // 0-1, strength loss per hit
+}
+
+export interface CountermeasuresConfig {
+  // Mobile Short-Range Air Defense
+  shoradAvailable: boolean;
+  shoradCoverage: number;        // 0-1, what % of force is protected
+  shoradEffectiveness: number;   // 0-1, chance to defeat incoming drone
+
+  // Electronic countermeasures (jammer effectiveness against drones)
+  electronicJammers: boolean;
+  jammerEffectiveness: number;   // 0-1, reduces drone accuracy
+}
+
+// Drone threat presets based on threat level
+export const DRONE_THREAT_PRESETS: Record<DroneThreatLevel, {
+  fpv: Omit<FPVDroneConfig, 'targetPriority'>;
+  isr: Omit<ISRDroneConfig, 'enabled'>;
+  loiteringMunitions: Omit<LoiteringMunitionConfig, 'targetPriority'>;
+}> = {
+  none: {
+    fpv: { attacksPerHour: 0, hitProbability: 0, damagePerHit: 0 },
+    isr: { coverage: 0, detectionToFireTime: 2, artilleryDamage: 0 },
+    loiteringMunitions: { attacksPerHour: 0, accuracy: 0, damagePerHit: 0 },
+  },
+  low: {
+    fpv: { attacksPerHour: 0.1, hitProbability: 0.3, damagePerHit: 0.05 },
+    isr: { coverage: 0.2, detectionToFireTime: 1.5, artilleryDamage: 0.08 },
+    loiteringMunitions: { attacksPerHour: 0.05, accuracy: 0.5, damagePerHit: 0.08 },
+  },
+  moderate: {
+    fpv: { attacksPerHour: 0.3, hitProbability: 0.4, damagePerHit: 0.08 },
+    isr: { coverage: 0.4, detectionToFireTime: 1.0, artilleryDamage: 0.12 },
+    loiteringMunitions: { attacksPerHour: 0.1, accuracy: 0.6, damagePerHit: 0.10 },
+  },
+  high: {
+    fpv: { attacksPerHour: 0.6, hitProbability: 0.5, damagePerHit: 0.10 },
+    isr: { coverage: 0.6, detectionToFireTime: 0.5, artilleryDamage: 0.15 },
+    loiteringMunitions: { attacksPerHour: 0.2, accuracy: 0.7, damagePerHit: 0.12 },
+  },
+  extreme: {  // Ukraine 2024 levels
+    fpv: { attacksPerHour: 1.0, hitProbability: 0.6, damagePerHit: 0.12 },
+    isr: { coverage: 0.8, detectionToFireTime: 0.25, artilleryDamage: 0.18 },
+    loiteringMunitions: { attacksPerHour: 0.4, accuracy: 0.8, damagePerHit: 0.15 },
+  },
+};
+
+// Default drone threat config (none - no drone threats)
+export const DEFAULT_DRONE_THREAT_CONFIG: DroneThreatConfig = {
+  enabled: false,
+  level: 'none',
+  fpv: DRONE_THREAT_PRESETS.none.fpv,
+  isr: DRONE_THREAT_PRESETS.none.isr,
+  loiteringMunitions: DRONE_THREAT_PRESETS.none.loiteringMunitions,
+  countermeasures: {
+    shoradAvailable: false,
+    shoradCoverage: 0,
+    shoradEffectiveness: 0,
+    electronicJammers: false,
+    jammerEffectiveness: 0,
+  },
+};
 
 export interface WeatherConfig {
   // Each has probability per time period
@@ -467,6 +622,46 @@ export interface SimulationRun {
 
   // Success analysis (captured when mission succeeds)
   successAnalysis?: SuccessAnalysis;
+
+  // EW effects tracking
+  ewTracking?: EWTrackingData;
+
+  // Drone threat tracking
+  droneTracking?: DroneTrackingData;
+}
+
+// EW effects tracking for analysis
+export interface EWTrackingData {
+  commsJammingEvents: number;      // Number of times comms were jammed
+  gpsJammingEvents: number;        // Number of GPS jamming incidents
+  dronesLost: number;              // Drones lost to EW
+  fireControlDegradations: number; // Times fire control was degraded
+  totalMovementDelay: number;      // Hours lost to GPS jamming navigation errors
+  coordinationPenalties: number;   // Times coordination was penalized in combat
+}
+
+// Drone threat tracking for analysis
+export interface DroneTrackingData {
+  // FPV drone statistics
+  fpvAttacks: number;              // Total FPV drone attacks
+  fpvHits: number;                 // Successful FPV hits
+  fpvDefeated: number;             // FPV attacks defeated by countermeasures
+  fpvDamage: number;               // Total strength lost to FPV
+
+  // Loitering munition statistics
+  loiteringAttacks: number;        // Total loitering munition attacks
+  loiteringHits: number;           // Successful loitering munition hits
+  loiteringDefeated: number;       // Attacks defeated by countermeasures
+  loiteringDamage: number;         // Total strength lost to loitering munitions
+
+  // ISR drone effects
+  isrDetections: number;           // Times units were detected by ISR
+  artilleryStrikes: number;        // ISR-directed artillery strikes
+  artilleryDamage: number;         // Total damage from ISR-directed fire
+
+  // Summary
+  totalDroneAttrition: number;     // Total strength lost to all drone attacks
+  unitsLostToDrones: number;       // Units rendered combat ineffective by drones
 }
 
 export type FailureCauseType =
@@ -477,7 +672,10 @@ export type FailureCauseType =
   | 'unit_destroyed'
   | 'route_blocked'
   | 'force_destroyed'
-  | 'culmination';
+  | 'culmination'
+  | 'coordination_failure'  // Units couldn't coordinate due to EW jamming
+  | 'navigation_failure'    // Unit lost/delayed due to GPS denial
+  | 'drone_attrition';      // Unit rendered ineffective by drone attacks
 
 export interface SimulationEvent {
   time: number; // Hours from H-hour
@@ -505,7 +703,18 @@ export type SimulationEventType =
   | 'mission_failure'
   | 'resupply'
   | 'emergency_resupply'
-  | 'awaiting_resupply';
+  | 'awaiting_resupply'
+  // EW events
+  | 'ew_comms_jamming'    // Communications disrupted
+  | 'ew_gps_jamming'      // Navigation degraded
+  | 'ew_drone_lost'       // ISR drone lost to EW
+  | 'ew_fire_control_degraded' // Fire support accuracy reduced
+  // Drone threat events
+  | 'drone_attack_fpv'          // FPV kamikaze drone attack
+  | 'drone_attack_loitering'    // Loitering munition attack
+  | 'drone_detection_isr'       // Unit detected by enemy ISR drone
+  | 'drone_artillery_strike'    // ISR-directed artillery strike
+  | 'drone_attack_defeated';    // Attack defeated by countermeasures
 
 export interface SimulationOutcome {
   success: boolean;

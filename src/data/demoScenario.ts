@@ -934,6 +934,44 @@ const DEMO_ENVIRONMENT: EnvironmentConfig = {
       command_confusion: 0.10,
     },
   },
+  // EW environment - contested spectrum in this scenario
+  electronicWarfare: {
+    level: 'contested',
+    effects: {
+      commsJamming: 0.15,          // 15% chance of comms failure per time step
+      gpsJamming: 0.10,            // 10% chance of GPS degradation per time step
+      radarDegradation: 0.25,      // 25% reduction in ISR effectiveness
+      droneVulnerability: 0.30,    // 30% chance of drone loss
+      fireControlDegradation: 0.20, // 20% reduction in fire support accuracy
+    },
+  },
+  // Drone threats - moderate level for contested scenario
+  droneThreats: {
+    enabled: true,
+    level: 'moderate',
+    fpv: {
+      attacksPerHour: 0.3,
+      hitProbability: 0.4,
+      damagePerHit: 0.08,
+    },
+    isr: {
+      coverage: 0.4,
+      detectionToFireTime: 1.0,
+      artilleryDamage: 0.12,
+    },
+    loiteringMunitions: {
+      attacksPerHour: 0.1,
+      accuracy: 0.6,
+      damagePerHit: 0.10,
+    },
+    countermeasures: {
+      shoradAvailable: true,
+      shoradCoverage: 0.3,
+      shoradEffectiveness: 0.4,
+      electronicJammers: true,
+      jammerEffectiveness: 0.2,
+    },
+  },
 };
 
 // ============================================================================
